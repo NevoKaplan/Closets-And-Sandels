@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swords and Sandals 2: Multiplayer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <div id="felt" hidden></div>
+  <!-- Everything here is drawn over the game, inside its frame. -->
+  <div id="ui">
+    <p id="status" class="banner" role="status">Loading the game…</p>
+
+    <div id="bar">
+      <button id="openPlayers" hidden>Players</button>
+      <button id="forfeit" hidden>Forfeit</button>
+    </div>
+
+    <section id="lobby" class="panel" hidden>
+      <h2 id="lobbyTitle">Players</h2>
+      <ul id="players"></ul>
+      <div id="places">
+        <button id="goCasino">Casino</button>
+        <button id="goHome">My home</button>
+        <button id="closePlayers" class="plain">Close</button>
+      </div>
+    </section>
+
+    <section id="invite" class="panel" hidden>
+      <p id="inviteText"></p>
+      <button id="acceptInvite">Visit</button>
+      <button id="declineInvite" class="plain">Not now</button>
+    </section>
+
+    <section id="challenge" class="panel" hidden>
+      <p id="challengeText"></p>
+      <button id="accept">Accept</button>
+      <button id="decline" class="plain">Decline</button>
+    </section>
+
+    <section id="match" hidden>
+      <p id="turn" role="status"></p>
+      <p id="prize" hidden></p>
+      <ul id="team" hidden></ul>
+      <button id="leave">Return to town</button>
+      <button id="stay" class="plain">Keep fighting</button>
+    </section>
+    <button id="tag" hidden>Tag in partner (uses your turn)</button>
+
+    <section id="select" class="panel side" hidden>
+      <p id="theirPick" role="status"></p>
+      <div id="chars"></div>
+      <div id="levels" class="chips"></div>
+      <div id="stats"></div>
+      <h2>Gear <small>Click a slot to change it</small></h2>
+      <div id="gear" class="tiles"></div>
+      <div id="picker" hidden>
+        <h2 id="pickerTitle"></h2>
+        <div id="enchants" class="chips"></div>
+        <button id="wholeSet" class="plain"></button>
+        <div id="options" class="tiles"></div>
+      </div>
+      <div id="selectBar">
+        <button id="ready">Ready</button>
+        <button id="cancelSelect" class="plain">Cancel</button>
+      </div>
+    </section>
+
+    <div id="casino" class="banner" hidden><span id="tableText" role="status"></span></div>
+
+    <section id="home" class="panel side" hidden>
+      <p id="homeText"></p>
+      <div id="homeDecor">
+        <div id="homeSlots" class="chips"></div>
+        <div id="homeOptions" class="tiles"></div>
+      </div>
+      <h2>Homes</h2>
+      <div id="homeTypes" class="tiles"></div>
+    </section>
+
+    <section id="guests" class="panel" hidden>
+      <h2>Invite friends</h2>
+      <ul id="guestList"></ul>
+      <button id="closeGuests" class="plain">Close</button>
+    </section>
+
+    <div id="roomBar" hidden>
+      <span id="purse"></span>
+      <form id="betForm">
+        <label for="betAmount">Bet</label>
+        <input id="betAmount" type="number" min="1" step="1" value="100" inputmode="numeric">
+        <button type="button" class="level" data-bet="10">+10</button>
+        <button type="button" class="level" data-bet="100">+100</button>
+        <button type="button" class="level" data-bet="1000">+1,000</button>
+        <button type="button" class="level" data-bet="all">All in</button>
+        <button type="button" class="level" id="clearBet">Clear</button>
+        <button>Place bet</button>
+      </form>
+      <span id="moves" hidden>
+        <button id="hit">Hit</button>
+        <button id="stand">Stand</button>
+        <button id="double">Double</button>
+      </span>
+      <button id="goDecorate">Decorate</button>
+      <button id="goInvite">Invite friends</button>
+      <button id="exitRoom" class="plain">Leave</button>
+    </div>
+  </div>
+</main>
+<script src="ruffle/ruffle.js"></script>
+<script src="catalog.js"></script>
+<script src="rooms.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
