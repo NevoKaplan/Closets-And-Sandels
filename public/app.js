@@ -53,6 +53,7 @@ function fromGame(line) {
   const [kind, a, b] = line.split(';');
   if (kind === 'loaded') {
     loaded = true;
+    $('intro').classList.add('done');
     showCrowd();
   }
   else if (kind === 'visit') visit(a);
