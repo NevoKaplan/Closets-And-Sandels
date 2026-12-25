@@ -23,16 +23,24 @@ window.RufflePlayer = window.RufflePlayer || {};
 const player = window.RufflePlayer.newest().createPlayer();
 $('stage').append(player);
 let loaded = false;
-let match = null;   // {name, mode, picking, turn, mine, team, result, prize}
+let match = null;   // {name, mode, side, picking, turn, mine, team, names, mercy, fate, result, prize}
 let lastDna = null;
 let players = [];
 let me = 0;
 let challenger = null;
 let note = '';
+let place = '';       // 'title', 'menu', 'town', 'desk' (the arena's front desk) or ''
+let atMenu = false;
+let party = null;     // latest party message
+let bracket = null;   // latest tournament message
+let readyFor = 0;     // tournament round we have reported in for
+let trade = null;     // latest trade message
+let crown = null;     // a tournament prize to collect in town
+let nick = localStorage.getItem('playerName') || '';
 
 const MODES = {
-  versus: { button: 'Duel', invite: 'challenges you to a duel. The winner earns gold.' },
-  sandbox: { button: 'Sandbox', invite: 'challenges you to a sandbox duel. You each pick a fighter, level and gear. No gold.' },
+  versus: { button: 'Duel', invite: 'challenges you to a duel. The winner earns gold and decides whether the loser lives. If your gladiator is killed, they are gone for good.' },
+  trade: { button: 'Trade or give', invite: 'wants to trade gold, weapons or armour with you.' },
   coop: { button: 'Co-op 2v2', invite: 'wants you as a partner against two computer gladiators. You both earn gold if you win.' },
 };
 
@@ -48,15 +56,16 @@ function fromGame(line) {
     showCrowd();
   }
   else if (kind === 'visit') visit(a);
-  else if (kind === 'player' && lastDna && !match && !room) openPlayers(Number(a));
+  else if (kind === 'player' && lastDna && !match && !room && !party && !bracket && !trade) openPlayers(Number(a));
   else if (kind === 'act' && match) {
     match.turn = 'Fighting…';
     match.mine = false;
     send({ t: 'act', line });
   } else if (kind === 'turn' && match) {
     match.mine = a === 'you';
-    match.turn = match.mine ? 'Your turn. Choose an action.' : `Waiting for ${match.name}…`;
-  } else if (kind === 'team' && match) match.team = line.split(';').slice(1).map(Number);
+    match.turn = match.mine ? 'Your turn. Choose an action.' : match.foes > 1 || match.allies ? 'Waiting for the others…' : `Waiting for ${match.name}…`;
+  } else if (kind === 'fallen' && match) send({ t: 'fallen', me: a === 'me' });
+  else if (kind === 'team' && match) match.team = match.result ? match.team : line.split(';').slice(1).map(Number);
   else if (kind === 'end' && match) {
     match.prize = Number(b) || 0;
     finish(a, true);
@@ -65,6 +74,7 @@ function fromGame(line) {
     send({ t: 'leave' });
     match = null;
     note = 'You need to be in the town square to fight.';
+    if (bracket) quitBracket();
   }
   draw();
 }
@@ -82,13 +92,19 @@ function finish(result, tell) {
   if (match.result) return;
   match.result = result;
   if (tell) send({ t: 'end', result });
+  if (bracket) {
+    const done = match;
+    setTimeout(() => { if (match === done) leave(); }, 7000); // the others are waiting
+  }
 }
 
 function leave() {
   if (!match) return;
-  const { picking } = match;
-  send({ t: 'leave', finished: !!match.result });
-  toGame(picking ? 'preview' : 'leave');
+  const { picking, fate } = match;
+  send({ t: 'leave' });
+  if (picking) toGame('preview');
+  toGame(picking ? 'menu' : 'leave');
+  if (fate === 'killed') dropHome();
   match = null;
   draw();
 }
@@ -97,10 +113,27 @@ function poll() {
   if (!loaded || match) return;
   const s = player.mpStatus().split(';');
   const dna = s[0] === 'true' ? s.slice(5).join(';') : '';
-  if (dna !== lastDna) {
+  const frame = Number(s[1]);
+  const where = dna ? (frame >= 229 ? 'desk' : 'town') : frame >= 40 && frame <= 65 ? 'title' : frame > 65 && frame <= 84 ? 'menu' : '';
+  const menu = where === 'title' || where === 'menu';
+  if (dna !== lastDna || menu !== atMenu) {
     lastDna = dna;
-    send({ t: 'status', dna });
+    atMenu = menu;
+    send({ t: 'status', dna, menu, name: nick });
+  }
+  if (where !== place) {
+    place = where;
     draw();
+  }
+  // Back in town between tournament rounds: ready for the next one.
+  if (dna && bracket?.in && !bracket.champion && readyFor !== bracket.round) {
+    readyFor = bracket.round;
+    send({ t: 'next', round: bracket.round });
+  }
+  if (dna && crown) {
+    toGame(`champion;${crown.number};${crown.need}`);
+    crown = null;
+    poll();
   }
 }
 setInterval(poll, 700);
@@ -115,7 +148,14 @@ const on = {
   },
   challenge(m) { if (!match) challenger = m; },
   declined(m) { note = `${m.name} declined your challenge.`; },
-  gone() { note = 'That player is no longer available.'; },
+  gone(m) {
+    if (m.side === undefined) note = 'That player is no longer available.';
+    else if (match) {
+      note = `${m.name} left. The computer plays on for them.`;
+      toGame(`gone;${m.side};${m.idx}`);
+    }
+  },
+  cant(m) { note = `${m.reason}.`.replace('..', '.'); },
   full() { note = 'There is no room left inside.'; },
   room(m) {
     if (match) return;
@@ -136,27 +176,74 @@ const on = {
     if (moved) showRoom();
   },
   pay(m) { toGame('pay;' + m.amount); poll(); },
-  invited(m) { if (!match && !room) invite = m; },
+  invited(m) { if (!match && !room && !party && !bracket) invite = m; },
   closed(m) { closeRoom(); note = `${m.name} left, so you are back in town.`; },
+  party(m) {
+    if (!party) {
+      challenger = invite = null;
+      listOpen = false;
+      if (atMenu) toGame('prepare');
+    }
+    party = m;
+  },
   pick(m) {
-    challenger = null;
+    party = challenger = null;
     note = '';
-    match = { name: m.name, mode: 'sandbox', picking: true, result: null };
+    match = { mode: 'sandbox', picking: true, result: null, others: m.others, computers: m.computers };
     openSelect();
   },
-  peerpick(m) { if (match) match.theirPick = `${m.char}, level ${m.level}`; },
-  peerready(m) { if (match) match.theirReady = m.ready; },
+  peerpick(m) { const o = match?.others?.find(x => x.id === m.id); if (o) o.pick = `${m.char}, level ${m.level}`; },
+  peerready(m) { const o = match?.others?.find(x => x.id === m.id); if (o) o.ready = m.ready; },
   badloadout() { note = 'The server rejected that loadout.'; leave(); },
   start(m) {
-    challenger = null;
+    party = challenger = invite = null;
     note = '';
-    match = { name: m.name, mode: m.mode, result: null, prize: 0, turn: 'The fight is starting…', names: [m.first ? m.mine : m.theirs, m.first ? m.theirs : m.mine, ...m.foes].map(d => d.split(',')[0]) };
+    listOpen = false;
+    match = { name: m.foes[0].name, mode: m.mode, side: m.side, menu: atMenu, allies: m.team.length - 1, foes: m.foes.length, result: null, prize: 0, turn: 'The fight is starting…', names: [...m.team, ...m.foes].map(f => f.name) };
     lastDna = null;
-    toGame(['start', m.mode, m.first ? 1 : 0, m.arena, m.mine, m.theirs, ...m.foes].join(';'));
+    atMenu = false;
+    const bots = list => list.map(f => (f.bot ? 1 : 0)).join('');
+    toGame(['start', m.mode, m.first ? 1 : 0, m.arena, m.side, m.me, bots(m.team), bots(m.foes), ...[...m.team, ...m.foes].map(f => f.dna)].join(';'));
   },
+  mercy(m) {
+    if (!match) return;
+    match.mercy = m.you ? 'choose' : 'wait';
+    match.mercyEnds = Date.now() + m.seconds * 1000;
+    asking = false;
+  },
+  fate(m) {
+    if (!match) return;
+    match.mercy = null;
+    match.fate = m.kill ? (m.result === 'lose' ? 'killed' : 'slew') : m.result === 'lose' ? 'spared' : 'mercy';
+    toGame(`fate;${m.kill ? 'kill' : 'spare'};${m.result}`);
+  },
+  bracket(m) {
+    if (!bracket) readyFor = 0;
+    party = null;
+    listOpen = false;
+    bracket = m;
+  },
+  champion(m) { crown = m; },
+  trade(m) {
+    if (!trade) {
+      challenger = invite = null;
+      note = '';
+      listOpen = false;
+      $('giveGold').value = 0;
+    }
+    trade = m;
+  },
+  traded(m) {
+    toGame(['traded', m.gold, ...m.fields.map(([n, v]) => `${n}:${v}`)].join(';'));
+    poll();
+  },
+  tradeend(m) {
+    trade = null;
+    note = m.done ? 'The trade is done.' : `${m.reason}.`;
+  },
+  allin(m) { if (room?.kind === 'casino') showAllIn(m); },
   act(m) {
     if (!match) return;
-    if (match.mode === 'coop' && !match.mine) match.turn = `${match.name} is fighting…`;
     toGame(m.line);
   },
   peerend(m) {
@@ -171,12 +258,13 @@ const on = {
     if (match.picking) {
       match = null;
       toGame('preview');
+      toGame('menu');
       note = `${m.reason}.`;
       return;
     }
-    match.result = 'left';
     match.reason = m.reason;
-    toGame('claim'); // a win by forfeit still pays, once the fight was under way
+    finish('left', false);
+    if (m.won) toGame('claim'); // a win by forfeit still pays, once the fight was under way
   },
 };
 const events = new EventSource('/events?id=' + id);
@@ -192,7 +280,16 @@ events.onerror = () => { online = false; draw(); };
 // ---- side panel --------------------------------------------------------
 $('accept').onclick = () => { send({ t: 'accept', to: challenger.from }); challenger = null; draw(); };
 $('decline').onclick = () => { send({ t: 'decline', to: challenger.from }); challenger = null; draw(); };
-$('leave').onclick = leave;
+$('leave').onclick = () => {
+  // Giving up a duel leaves your fate to the other player, like losing it.
+  if (match?.mode === 'versus' && !match.result) {
+    asking = false;
+    send({ t: 'yield' });
+    draw();
+  } else leave();
+};
+$('spare').onclick = () => send({ t: 'verdict', kill: false });
+$('kill').onclick = () => send({ t: 'verdict', kill: true });
 $('tag').onclick = () => toGame('tag');
 
 // ---- sandbox character select ------------------------------------------
@@ -333,7 +430,7 @@ let myName = '';
 function openSelect() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('sandboxFighter')); } catch { /* start fresh */ }
-  myName = (lastDna || 'You').split(',')[0];
+  myName = lastDna ? lastDna.split(',')[0] : nick || 'You';
   fighter = C.sandboxDna(saved, myName) ? saved : C.kit('gladiator', 20);
   slot = null;
   ready = false;
@@ -375,6 +472,11 @@ function saveHome() {
   localStorage.setItem('homes', JSON.stringify({ ...readHomes(), [player.mpWho()]: home }));
   if (room?.owner === me) send({ t: 'decorate', house: home });
 }
+function dropHome() {
+  const all = readHomes();
+  delete all[player.mpWho()];
+  localStorage.setItem('homes', JSON.stringify(all));
+}
 function spend(price) {
   if (gold() < price) return false;
   if (price) {
@@ -385,7 +487,7 @@ function spend(price) {
 }
 
 function visit(where) {
-  if (match || room || !lastDna) return;
+  if (match || room || party || bracket || trade || !lastDna) return;
   note = '';
   if (where === 'casino') send({ t: 'casino' });
   else {
@@ -397,6 +499,7 @@ function visit(where) {
 }
 function closeRoom() {
   room = tableView = null;
+  clearFelt();
   shopping = false;
   toGame('room');
 }
@@ -419,54 +522,162 @@ function showRoom() {
 }
 
 const RESULTS = { win: 'Win', lose: 'Lose', push: 'Push', bust: 'Bust', blackjack: 'Blackjack!' };
-function cardRow(cards, x, y) {
-  const d = document.createElement('div');
-  d.className = 'cards';
-  d.style.left = x / 6.4 + '%';
-  d.style.top = y / 4.2 + '%';
-  for (const c of cards) {
-    const e = document.createElement('span');
-    const suit = c.slice(-1);
-    e.className = c === '?' ? 'card back' : 'HD'.includes(suit) ? 'card red' : 'card';
-    if (c !== '?') e.append(c.slice(0, -1), document.createElement('br'), { S: '♠', H: '♥', D: '♦', C: '♣' }[suit]);
-    d.append(e);
+// Everything on the felt is kept between updates, so only what is new gets animated.
+const onFelt = new Map(); // key -> element
+let paidRound = -1;
+let feltShown = '';
+const feltAt = (e, x, y) => { e.style.left = x / 6.4 + '%'; e.style.top = y / 4.2 + '%'; };
+const cqw = n => n / 6.4 + 'cqw'; // stage units to the page's
+function clearFelt() {
+  onFelt.clear();
+  feltShown = '';
+  $('felt').replaceChildren();
+  $('allin').hidden = true;
+}
+function piece(key, cls, x, y, make) {
+  let e = onFelt.get(key);
+  const fresh = !e;
+  if (fresh) {
+    e = document.createElement('div');
+    onFelt.set(key, e);
+    $('felt').append(e);
+    make?.(e);
   }
-  return d;
+  e.className = cls;
+  e.dataset.used = '1';
+  feltAt(e, x, y);
+  return fresh;
+}
+const SHOE = [600, 40];
+function putCard(key, card, x, y, delay, tight = '') {
+  const face = e => {
+    const suit = card.slice(-1);
+    e.replaceChildren(...(card === '?' ? [] : [card.slice(0, -1), document.createElement('br'), { S: '♠', H: '♥', D: '♦', C: '♣' }[suit]]));
+    e.dataset.card = card;
+  };
+  const cls = (card === '?' ? 'card back' : 'HD'.includes(card.slice(-1)) ? 'card red' : 'card') + tight;
+  const fresh = piece(key, cls, x, y, face);
+  const e = onFelt.get(key);
+  if (fresh) {
+    e.style.setProperty('--dx', cqw(SHOE[0] - x));
+    e.style.setProperty('--dy', cqw(SHOE[1] - y));
+    e.style.animation = `deal .45s ${delay}ms cubic-bezier(.2,.7,.3,1) backwards`;
+  } else if (e.dataset.card !== card) {
+    face(e);
+    e.style.animation = 'flip .45s ease-out';
+  }
+  return fresh;
+}
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+// Gold coins flying from one place on the table to another.
+function coinsFly(from, to, count, delay = 0) {
+  if (reduced.matches) return;
+  for (let i = 0; i < count; i++) {
+    const e = Object.assign(document.createElement('div'), { className: 'coin' });
+    const [x, y] = [from[0] + Math.random() * 24 - 12, from[1] + Math.random() * 12 - 6];
+    feltAt(e, x, y);
+    e.style.setProperty('--dx', cqw(to[0] - x));
+    e.style.setProperty('--dy', cqw(to[1] - y));
+    e.style.animation = `coin .7s ${delay + i * 55}ms ease-in-out both`;
+    e.onanimationend = () => e.remove();
+    $('felt').append(e);
+  }
+}
+let allInTimer = 0;
+function showAllIn(m) {
+  const e = $('allin');
+  e.replaceChildren(Object.assign(document.createElement('b'), { textContent: 'ALL IN!' }), m.id === me ? `You bet everything: ${coins(m.amount)}` : `${m.name} bets everything: ${coins(m.amount)}`);
+  e.hidden = true;
+  void e.offsetWidth; // restart the animation
+  e.hidden = false;
+  clearTimeout(allInTimer);
+  allInTimer = setTimeout(() => { e.hidden = true; }, 3500);
+}
+
+function drawFelt(v) {
+  for (const e of onFelt.values()) delete e.dataset.used;
+  let fresh = 0;
+  const r = v.round;
+  const seatX = v.seats.map((s, i) => R.casinoSpots[i][0]);
+  // In the order they are dealt: one card each, then a second.
+  const most = Math.max(v.dealer.length, ...v.seats.flatMap(s => s.hands.map(h => h.cards.length)), 0);
+  for (let k = 0; k < most; k++) {
+    v.seats.forEach((s, i) => s.hands.forEach((h, n) => {
+      if (k >= h.cards.length) return;
+      const two = s.hands.length > 1;
+      const gap = two ? 10 : 22;
+      const x = seatX[i] + (two ? (n ? 25 : -25) : 0) + (k - (h.cards.length - 1) / 2) * gap;
+      // The second card of a split pair is the same card, moved to its own hand.
+      const key = n && !k ? `c${r}-${s.id}-0-1` : two && !n && k === 1 ? `c${r}-${s.id}-0-1b` : `c${r}-${s.id}-${n}-${k}`;
+      if (putCard(key, h.cards[k], x, 310, fresh * 130, two ? ' tight' : '')) fresh++;
+    }));
+    if (k < v.dealer.length && putCard(`d${r}-${k}`, v.dealer[k], 320 + (k - (v.dealer.length - 1) / 2) * 22, 268, fresh * (v.phase === 'done' ? 350 : 130))) fresh++;
+  }
+  if (v.dealer.length) {
+    piece(`dv${r}`, 'chip', 320, 308);
+    onFelt.get(`dv${r}`).textContent = v.dealerValue;
+  }
+  v.seats.forEach((s, i) => {
+    const two = s.hands.length > 1;
+    const chip = (key, text, x, y, cls) => {
+      piece(key, `chip ${cls}`, x, y);
+      onFelt.get(key).textContent = text;
+    };
+    if (s.bet) {
+      const key = `bet${s.id}`;
+      const had = onFelt.get(key);
+      piece(key, 'stack', seatX[i], 292, e => { for (let n = 0; n < Math.min(5, 1 + Math.floor(Math.log10(s.bet))); n++) e.append(document.createElement('i')); });
+      if (!had || had.dataset.bet !== String(s.bet)) coinsFly([seatX[i], 250], [seatX[i], 292], had ? 4 : 6);
+      onFelt.get(key).dataset.bet = s.bet;
+      if (s.allIn) chip(`all${s.id}`, 'ALL IN', seatX[i], 278, 'all');
+      if (!s.hands.length) chip(`l${s.id}`, `bet ${s.bet.toLocaleString('en-US')}`, seatX[i], 353, '');
+    }
+    s.hands.forEach((h, n) => {
+      const text = h.result ? `${RESULTS[h.result]}${h.won > 0 ? ' +' + h.won.toLocaleString('en-US') : ''}` : two ? String(h.value) : `${h.value} · bet ${h.bet.toLocaleString('en-US')}`;
+      chip(`h${r}-${s.id}-${n}`, text, seatX[i] + (two ? (n ? 25 : -25) : 0), two && h.result && n ? 364 : 353, (two ? 'small ' : '') + (h.turn ? 'turn' : h.won > 0 ? 'good' : h.result && h.result !== 'push' ? 'bad' : ''));
+    });
+  });
+  for (const [key, e] of onFelt) if (!e.dataset.used) {
+    onFelt.delete(key);
+    e.remove();
+  }
+  if (v.phase === 'done' && paidRound !== r) {
+    paidRound = r;
+    v.seats.forEach((s, i) => {
+      if (!s.bet) return;
+      if (s.won > 0) coinsFly([320, 230], [seatX[i], 250], s.hands.some(h => h.result === 'blackjack') ? 26 : 12, 500);
+      else if (s.won < 0) coinsFly([seatX[i], 292], [320, 230], 6, 500);
+    });
+  }
 }
 
 function drawCasino() {
   const v = tableView;
   $('felt').hidden = !v;
   if (!v) return;
-  const label = (text, x, y, cls = '') => {
-    const e = Object.assign(document.createElement('div'), { className: 'chip ' + cls, textContent: text });
-    e.style.left = x / 6.4 + '%';
-    e.style.top = y / 4.2 + '%';
-    return e;
-  };
-  const bits = [];
-  if (v.dealer.length) bits.push(cardRow(v.dealer, 320, 268), label(v.dealerValue, 320, 308));
-  v.seats.forEach((s, i) => {
-    const [x] = R.casinoSpots[i];
-    if (s.hand.length) bits.push(cardRow(s.hand, x, 310));
-    if (s.bet) bits.push(label(s.result ? `${RESULTS[s.result]}${s.won > 0 ? ' +' + s.won.toLocaleString('en-US') : ''}` : `${s.hand.length ? s.value + ' · ' : ''}bet ${s.bet.toLocaleString('en-US')}`, x, 353, s.turn ? 'turn' : s.won > 0 ? 'good' : ''));
-  });
-  $('felt').replaceChildren(...bits);
-
+  const now = JSON.stringify({ ...v, left: 0 });
+  if (now !== feltShown) {
+    feltShown = now;
+    drawFelt(v);
+  }
   const mine = v.seats.find(s => s.id === me);
+  const hand = mine?.hands.find(h => h.turn);
   const secs = v.left ? ` ${Math.ceil(Math.max(0, v.left - (Date.now() - tableAt)) / 1000)}s` : '';
   const who = v.seats.find(s => s.turn);
   const name = who && room.people.find(p => p.id === who.id)?.name;
   $('tableText').textContent =
     !mine ? 'Taking a seat…'
     : v.phase === 'bet' ? (mine.bet ? `Bet placed. Waiting for the others…${secs}` : `Place your bet.${secs}`)
-    : v.phase === 'play' ? (mine.turn ? `You have ${mine.value}. Your move.${secs}` : who ? `${name} is playing…${secs}` : 'Dealing…')
+    : v.phase === 'play' ? (hand ? `${mine.hands.length > 1 ? (hand === mine.hands[0] ? 'First hand: ' : 'Second hand: ') : 'You have '}${hand.value}. Your move.${secs}` : who ? `${name} is playing…${secs}` : 'Dealing…')
     : !mine.bet ? 'Next round starts soon.'
-    : mine.result === 'push' ? 'A tie. You get your bet back.'
-    : mine.won > 0 ? `You won ${coins(mine.won)}!` : `You lost ${coins(mine.bet)}.`;
+    : mine.won > 0 ? `You won ${coins(mine.won)}!`
+    : mine.won < 0 ? `You lost ${coins(-mine.won)}.`
+    : 'You get your bet back.';
   $('betForm').hidden = !(mine && v.phase === 'bet' && !mine.bet);
-  $('moves').hidden = !mine?.turn;
-  $('double').disabled = !mine || mine.hand.length !== 2 || gold() < mine.bet;
+  $('moves').hidden = !hand;
+  $('double').disabled = !hand || hand.cards.length !== 2 || gold() < hand.bet;
+  $('split').hidden = !mine?.split;
+  $('split').disabled = !hand || gold() < hand.bet;
 }
 setInterval(() => { if (tableView) drawCasino(); }, 1000);
 function bet(amount) {
@@ -485,7 +696,7 @@ for (const b of document.querySelectorAll('[data-bet]')) b.onclick = () => {
   $('betAmount').value = Math.max(1, Math.min(gold(), b.dataset.bet === 'all' ? gold() : now + Number(b.dataset.bet)));
 };
 $('clearBet').onclick = () => { $('betAmount').value = 0; };
-for (const id of ['hit', 'stand', 'double']) $(id).onclick = () => send({ t: 'play', move: id });
+for (const id of ['hit', 'stand', 'double', 'split']) $(id).onclick = () => send({ t: 'play', move: id });
 
 function shopTile(key, name, price, svg, on, click) {
   const b = document.createElement('button');
@@ -579,10 +790,177 @@ function drawHome() {
   if (focus) document.querySelector(`[data-key="${focus}"]`)?.focus({ preventScroll: true });
 }
 const invited = new Set();
+$('goTeam').onclick = () => send({ t: 'host', kind: 'team' });
 $('goCasino').onclick = () => visit('casino');
 $('goHome').onclick = () => visit('home');
-$('acceptInvite').onclick = () => { send({ t: 'visit', to: invite.from }); invite = null; draw(); };
+$('acceptInvite').onclick = () => { send({ t: invite.kind === 'house' ? 'visit' : 'join', to: invite.from }); invite = null; draw(); };
 $('declineInvite').onclick = () => { invite = null; draw(); };
+
+// ---- parties and tournaments --------------------------------------------
+const KINDS = {
+  sandbox: { title: () => 'Sandbox', text: 'Everyone picks a fighter, a level and gear. The computer takes the empty places. Nobody dies and no gold is at stake.', invite: () => 'invites you to a sandbox fight. You pick a ready-made fighter, so your own gladiator is safe.' },
+  team: { title: () => '2v2 battle', text: 'Two teams fight with their own gladiators, one from each team at a time. Tag your partner in, or they step in when you fall. The winners earn gold and nobody dies. The computer takes the empty places.', invite: () => 'invites you to a 2v2 battle. The winners earn gold and nobody dies.' },
+  tournament: { title: p => p.name, text: 'Eight gladiators, three rounds. Lose once and you are out, but nobody dies. Computer gladiators and the champion take the empty places. Win it all for the emperor’s prize.', invite: m => `invites you to compete in the ${m.event}. Losing knocks you out, but nobody dies.` },
+};
+$('menuSandbox').onclick = () => send({ t: 'host', kind: 'sandbox' });
+$('deskTournament').onclick = () => send({ t: 'host', kind: 'tournament' });
+$('partyGo').onclick = () => send({ t: 'go' });
+$('partyQuit').onclick = () => {
+  send({ t: 'quit' });
+  party = null;
+  if (atMenu) toGame('menu');
+  draw();
+};
+$('nameForm').onsubmit = e => { e.preventDefault(); $('nick').blur(); };
+$('nick').onchange = () => {
+  nick = $('nick').value.trim();
+  localStorage.setItem('playerName', nick);
+  send({ t: 'status', dna: '', menu: true, name: nick });
+};
+function quitBracket() {
+  if (!bracket.champion) send({ t: 'quittour' });
+  bracket = null;
+  draw();
+}
+$('bracketQuit').onclick = quitBracket;
+
+function drawParty() {
+  const kind = KINDS[party.kind];
+  const host = party.host === me;
+  $('partyTitle').textContent = kind.title(party);
+  $('partyText').textContent = kind.text;
+  $('nameForm').hidden = !atMenu;
+  const mine = party.people.find(p => p.id === me);
+  if (document.activeElement !== $('nick')) $('nick').value = mine?.name || '';
+  $('formats').hidden = party.kind !== 'sandbox';
+  $('formats').replaceChildren(...[1, 2].map(n => {
+    const b = Object.assign(document.createElement('button'), { className: 'level', textContent: `${n}v${n}`, disabled: !host });
+    b.setAttribute('aria-pressed', party.format === n);
+    b.onclick = () => send({ t: 'format', format: n });
+    return b;
+  }));
+  const seat = n => {
+    const p = party.people.find(x => x.seat === n);
+    const e = document.createElement(p || party.kind === 'tournament' ? 'div' : 'button');
+    e.className = p?.id === me ? 'seat me' : 'seat';
+    e.textContent = p ? p.name + (p.level && party.kind !== 'sandbox' ? `, level ${p.level}` : '') : 'Computer';
+    if (!p && party.kind !== 'tournament') {
+      e.append(Object.assign(document.createElement('small'), { textContent: ' (move here)' }));
+      e.onclick = () => send({ t: 'seat', seat: n });
+    }
+    return e;
+  };
+  const columns = party.kind === 'tournament' ? [['', [0, 1, 2, 3]], ['', [4, 5, 6, 7]]] : party.format === 2 ? [['Team 1', [0, 1]], ['Team 2', [2, 3]]] : [['Fighter 1', [0]], ['Fighter 2', [2]]];
+  $('sides').replaceChildren(...columns.map(([title, seats]) => {
+    const d = document.createElement('div');
+    if (title) d.append(Object.assign(document.createElement('h3'), { textContent: title }));
+    d.append(...seats.map(seat));
+    return d;
+  }));
+  const others = players.filter(p => p.id !== me && !party.people.some(q => q.id === p.id));
+  $('askList').replaceChildren(...(others.length ? others : [null]).map(p => {
+    const li = document.createElement('li');
+    if (!p) {
+      li.textContent = 'Nobody else is online right now.';
+      return li;
+    }
+    li.append(p.name);
+    if (p.state === 'ready' || (p.state === 'menu' && party.kind === 'sandbox')) {
+      const sent = invited.has(p.id);
+      const b = Object.assign(document.createElement('button'), { textContent: sent ? 'Invited' : 'Invite', disabled: sent });
+      b.onclick = () => {
+        invited.add(p.id);
+        setTimeout(() => { invited.delete(p.id); draw(); }, 15000);
+        send({ t: 'ask', to: p.id });
+        draw();
+      };
+      li.append(b);
+    } else li.append(Object.assign(document.createElement('small'), { textContent: p.state === 'menu' ? 'Needs a gladiator in town' : 'Busy right now' }));
+    return li;
+  }));
+  $('partyGo').disabled = !host;
+  $('partyGo').textContent = host ? 'Start' : `Waiting for ${party.people.find(p => p.id === party.host)?.name} to start`;
+}
+
+function drawBracket() {
+  $('bracketTitle').textContent = bracket.name;
+  $('rounds').replaceChildren(...[0, 1, 2].map(r => {
+    const col = document.createElement('div');
+    for (let i = 0; i < 4 >> r; i++) {
+      const b = bracket.rounds[r]?.[i];
+      const box = Object.assign(document.createElement('div'), { className: b?.playing ? 'bout playing' : 'bout' });
+      for (const k of [0, 1]) {
+        const line = Object.assign(document.createElement('p'), { textContent: b ? b.names[k] : '…' });
+        if (b && b.winner >= 0 && b.winner !== k) line.classList.add('out');
+        if (b && b.ids[k] === me) line.classList.add('me');
+        box.append(line);
+      }
+      col.append(box);
+    }
+    return col;
+  }));
+  $('bracketText').textContent =
+    bracket.won ? `You won the ${bracket.name}! The emperor’s prize is yours.`
+    : bracket.champion ? `${bracket.champion} won the ${bracket.name}.`
+    : !bracket.in ? 'You are out. You can stay and see who wins.'
+    : 'You are through. The next round starts when the other fights are over.';
+  $('bracketQuit').textContent = bracket.champion ? 'Return to town' : bracket.in ? 'Withdraw' : 'Leave';
+}
+
+// ---- trading -----------------------------------------------------------
+const SLOT_NAMES = { weapon: 'Weapon', ranged: 'Ranged', ...PIECES };
+const dealKey = () => JSON.stringify([trade.mine.gold, trade.theirs.gold, trade.slots]);
+function drawTrade() {
+  const { mine, theirs, slots } = trade;
+  $('tradeTitle').textContent = `Trade with ${theirs.name}`;
+  $('tradeWith').textContent = theirs.name;
+  if (document.activeElement !== $('giveGold')) $('giveGold').value = mine.gold;
+  $('giveGold').max = mine.has;
+  $('tradePurse').textContent = `of ${coins(mine.has)}`;
+  $('theirGold').textContent = `Gives ${coins(theirs.gold)}`;
+  const piece = (dna, slot) => {
+    const f = dna.split(',').map(Number);
+    const [at, , type] = C.gearFields[slot];
+    const id = f[at];
+    const e = document.createElement('span');
+    if (!id) {
+      e.textContent = 'Nothing';
+      return e;
+    }
+    const weapon = slot === 'weapon' || slot === 'ranged';
+    const name = [...(weapon ? [...C.melee, ...C.ranged] : C.armour)].find(x => x[0] === id)?.[1] || 'Champion’s';
+    const img = new Image();
+    img.src = `gear/${weapon ? 'weapon' : slot}${id}.svg`;
+    img.alt = '';
+    img.onerror = () => img.remove();
+    const magic = type && f[type] ? C.enchantments.find(x => x[0] === f[type])?.[1] : '';
+    e.append(img, `${name}${magic ? ` (${magic})` : ''}`);
+    return e;
+  };
+  const rows = Object.keys(SLOT_NAMES).filter(s => [mine, theirs].some(p => Number(p.dna.split(',')[C.gearFields[s][0]])));
+  const focus = document.activeElement?.dataset?.key;
+  $('tradeSlots').replaceChildren(...rows.map(s => {
+    const row = Object.assign(document.createElement('div'), { className: 'deal' });
+    const b = Object.assign(document.createElement('button'), { className: 'level', textContent: `⇄ ${SLOT_NAMES[s]}` });
+    b.dataset.key = 'trade-' + s;
+    b.setAttribute('aria-pressed', slots.includes(s));
+    b.onclick = () => send({ t: 'tradeslot', slot: s });
+    row.append(piece(mine.dna, s), b, piece(theirs.dna, s));
+    return row;
+  }));
+  if (focus?.startsWith('trade-')) document.querySelector(`[data-key="${focus}"]`)?.focus({ preventScroll: true });
+  const empty = !slots.length && !mine.gold && !theirs.gold;
+  $('tradeText').textContent = empty ? 'Nothing is on the table yet.' : mine.ok ? `Waiting for ${theirs.name} to agree…` : theirs.ok ? `${theirs.name} agrees to this deal.` : 'Any change means you both have to agree again.';
+  $('tradeOk').textContent = mine.ok ? 'Take back' : 'Agree';
+  $('tradeOk').disabled = empty;
+}
+$('giveGold').onfocus = () => $('giveGold').select();
+$('giveGold').oninput = () => {
+  const n = Math.min(Math.floor(Number($('giveGold').value)) || 0, trade?.mine.has || 0);
+  if (trade && n >= 0) send({ t: 'tradegold', amount: n });
+};
+$('tradeOk').onclick = () => send({ t: 'tradeok', ok: !trade.mine.ok, deal: dealKey() });
+$('tradeQuit').onclick = () => send({ t: 'tradequit' });
 
 // ---- menus drawn over the game -----------------------------------------
 let listOpen = false; // the players menu
@@ -606,7 +984,7 @@ function draw() {
   const inside = !match && !!(room || shopping);
   const inCasino = inside && room?.kind === 'casino';
   const mine = inside && !inCasino && (shopping || room.owner === me);
-  if (!ready || match || inside) listOpen = false;
+  if (!ready || match || inside || party || bracket || trade) listOpen = false;
   if (!match || match.result) asking = false;
   if (!mine || shopping) roomMenu = '';
 
@@ -621,19 +999,30 @@ function draw() {
   $('status').hidden = !text;
 
   const others = players.filter(p => p.id !== me);
-  $('openPlayers').hidden = !ready || !!match || inside;
+  const busy = !!(match || party || bracket || trade);
+  $('shade').hidden = !!match || !(party || bracket || trade);
+  $('trade').hidden = !trade || !!match;
+  if (trade && !match) drawTrade();
+  $('menuSandbox').hidden = place !== 'title' || busy;
+  $('deskTournament').hidden = place !== 'desk' || busy || inside;
+  $('party').hidden = !party || !!match;
+  if (party && !match) drawParty();
+  $('bracket').hidden = !bracket || !!match;
+  if (bracket && !match) drawBracket();
+  $('openPlayers').hidden = !ready || busy || inside;
   $('openPlayers').textContent = `Players: ${others.length}`;
-  $('forfeit').hidden = !match || !!match.picking || !!match.result;
+  $('forfeit').hidden = !match || !!match.picking || !!match.result || !!match.mercy;
   $('lobby').hidden = !listOpen;
   const one = others.find(p => p.id === chosen);
-  $('goCasino').hidden = $('goHome').hidden = !!one;
+  $('goTeam').hidden = $('goCasino').hidden = $('goHome').hidden = !!one;
   $('lobbyTitle').textContent = one ? 'Challenge' : 'Players';
 
-  const popup = !match && !inside;
+  const popup = !busy && !inside;
   $('challenge').hidden = !popup || !challenger;
   if (challenger) $('challengeText').textContent = `${challenger.name} (level ${challenger.level}) ${MODES[challenger.mode].invite}`;
   $('invite').hidden = !popup || !invite || !!challenger;
-  if (invite) $('inviteText').textContent = `${invite.name} invites you to their home.`;
+  if (invite) $('inviteText').textContent = `${invite.name} ${invite.kind === 'house' ? 'invites you to their home.' : KINDS[invite.kind].invite(invite)}`;
+  $('acceptInvite').textContent = invite?.kind === 'house' ? 'Visit' : 'Join';
   if (popup && (challenger || invite)) $('lobby').hidden = true;
 
   $('casino').hidden = !inCasino;
@@ -654,22 +1043,31 @@ function draw() {
 
   $('match').hidden = !match || !!match.picking;
   $('select').hidden = !match?.picking;
-  if (match?.picking) $('theirPick').textContent = `${match.name}: ${match.theirPick || 'choosing…'}${match.theirReady ? ' (ready)' : ''}`;
+  if (match?.picking) $('theirPick').textContent = [...match.others.map(o => `${o.name}${match.others.length > 1 && o.ally ? ' (your team)' : ''}: ${o.pick || 'choosing…'}${o.ready ? ' (ready)' : ''}`), ...(match.computers ? ['Computer fighters match the first player’s level.'] : [])].join('  ');
   if (match) {
     $('turn').textContent =
-      match.result === 'win' ? 'You won!'
+      match.mercy === 'choose' ? `${match.name} is at your mercy.`
+      : match.mercy === 'wait' ? `${match.name} is deciding your fate…`
+      : match.result && match.fate === 'killed' ? `${match.name} killed you. ${match.names[0]} is gone for good.`
+      : match.result && match.fate === 'spared' ? `You lost, but ${match.name} spared you.`
+      : match.result && match.fate === 'slew' ? `You won! ${match.name} is dead.`
+      : match.result && match.fate === 'mercy' ? `You won! You spared ${match.name}.`
+      : match.result === 'win' ? 'You won!'
       : match.result === 'lose' ? 'You lost.'
       : match.result === 'left' ? `${match.reason}.`
-      : asking ? 'Give up this fight?'
+      : asking ? (match.mode === 'versus' ? `Give up? ${match.name} will decide whether you live.` : 'Give up this fight?')
       : match.turn;
-    const over = !!match.result || asking;
+    const over = !!match.result || asking || !!match.mercy;
     $('match').classList.toggle('over', over);
-    $('leave').hidden = !over;
+    $('leave').hidden = !over || !!match.mercy;
+    $('spare').hidden = $('kill').hidden = match.mercy !== 'choose';
+    if (match.mercy === 'choose') $('spare').textContent = `Spare (${Math.max(0, Math.ceil((match.mercyEnds - Date.now()) / 1000))}s)`;
     $('stay').hidden = !asking;
     $('prize').hidden = !match.prize;
     $('prize').textContent = `You earned ${coins(match.prize || 0)}.`;
     const t = match.team;
     $('team').hidden = !t || asking;
+    $('tag').textContent = `Tag in ${t ? match.names[1 - t[0]] : ''} (uses your turn)`;
     if (t) {
       $('team').replaceChildren(...match.names.map((name, i) => {
         const li = document.createElement('li');
@@ -683,7 +1081,7 @@ function draw() {
       }));
     }
     $('tag').hidden = !(t && match.mine && !match.result && t[2 + 2 * (1 - t[0])] > 0);
-    $('leave').textContent = match.result ? 'Return to town' : 'Forfeit';
+    $('leave').textContent = !match.result ? 'Forfeit' : bracket ? 'Continue' : match.menu || match.fate === 'killed' ? 'Main menu' : 'Return to town';
   }
   $('players').replaceChildren(...(one ? [one] : others.length ? others : [null]).map(p => {
     const li = document.createElement('li');
@@ -693,7 +1091,7 @@ function draw() {
     }
     li.textContent = p.name;
     const info = document.createElement('small');
-    info.textContent = `Level ${p.level}, ${p.state === 'ready' ? 'in the town square' : ({ busy: 'away from the town square', casino: 'in the casino', house: 'in a house' })[p.state] || 'in a match'}`;
+    info.textContent = `Level ${p.level}, ${p.state === 'ready' ? 'in the town square' : ({ busy: 'away from the town square', casino: 'in the casino', house: 'in a house', trading: 'trading' })[p.state] || 'in a match'}`;
     li.append(info);
     if (p.state === 'ready' && ready) {
       for (const mode in MODES) {
@@ -713,6 +1111,7 @@ function draw() {
   }));
 }
 draw();
+setInterval(() => { if (match?.mercy) draw(); }, 1000);
 
 player.ruffle().load({
   url: 'game.swf',

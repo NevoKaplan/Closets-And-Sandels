@@ -1,4 +1,4 @@
-// Computer opponents for co-op. Follows the game's own generator (randomise_gladiator),
+// Computer opponents. Follows the game's own generator (randomise_gladiator),
 // but runs on the server so both players get the same enemies.
 const rnd = n => (n < 1 ? 0 : Math.floor(Math.random() * n)); // 0..n-1
 const between = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -9,10 +9,15 @@ const LAST = ['Firestone', 'the Master', 'Bonebreaker', 'the Quiet', 'Ironjaw', 
 const SPELLS = [[0, 1, 1], [4, 2, 6, 6, 48], [6, 5, 40], [8, 3, 34, 39, 47], [10, 7, 30, 37], [12, 9, 44], [15, 41, 45, 46], [16, 4, 36], [20, 8, 31], [24, 5, 35], [25, 33], [30, 32], [40, 43], [50, 42], [60, 49]];
 const slots = l => (l >= 40 ? 6 : l >= 30 ? 5 : l >= 20 ? 4 : l >= 15 ? 3 : l >= 6 ? 2 : 1);
 
-function foe(level, takenName) {
-  level = Math.max(1, Math.min(50, Math.round(level) || 1));
+function botName(taken) {
   let name;
-  do name = `${FIRST[rnd(FIRST.length)]} ${LAST[rnd(LAST.length)]}`; while (name === takenName);
+  do name = `${FIRST[rnd(FIRST.length)]} ${LAST[rnd(LAST.length)]}`; while (taken.includes(name));
+  return name;
+}
+
+function foe(level, taken = []) {
+  level = Math.max(1, Math.min(50, Math.round(level) || 1));
+  const name = botName(taken);
 
   const stats = Array(8).fill(1); // strength speed attack defence vitality charisma stamina magicka
   for (let left = Math.ceil(level * 5) - 8; left > 0;) {
@@ -72,4 +77,4 @@ function foe(level, takenName) {
   return f.join(',');
 }
 
-module.exports = { foe };
+module.exports = { foe, botName };

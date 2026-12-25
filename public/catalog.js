@@ -132,6 +132,8 @@
   const pieces = ["helmet", "shoulderguard", "breastplate", "gauntlet", "greaves", "shinguard", "boot", "shield"];
   // The game has no artwork for these, so they are not offered.
   const noArt = { shield: [13] };
+  // Sheet fields that change hands with each piece of gear.
+  const gearFields = { weapon: [13, 32, 33], ranged: [45, 46, 47], helmet: [9], shoulderguard: [6], breastplate: [8], gauntlet: [7], greaves: [10], shinguard: [11], boot: [12], shield: [14] };
   const armourFor = p => armour.filter(a => !(noArt[p] || []).includes(a[0]));
   const enchantments = [[0, 'None'], [2, 'Flame'], [3, 'Frost'], [4, 'Poison'], [5, 'Wraith']];
 
@@ -227,5 +229,5 @@
     return f.join(',');
   }
 
-  return { melee, ranged, items, armour, armourFor, pieces, enchantments, levels, characters, statNames, weaponLevel, armourLevel, itemLevel, slots, statsFor, kit, sandboxDna };
+  return { gearFields, melee, ranged, items, armour, armourFor, pieces, enchantments, levels, characters, statNames, weaponLevel, armourLevel, itemLevel, slots, statsFor, kit, sandboxDna };
 });

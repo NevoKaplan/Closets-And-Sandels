@@ -9,8 +9,12 @@
 <body>
 <main id="stage">
   <div id="felt" hidden></div>
+  <div id="allin" role="status" hidden></div>
   <!-- Everything here is drawn over the game, inside its frame. -->
   <div id="ui">
+    <div id="shade" hidden></div>
+    <button id="menuSandbox" hidden>sandbox</button>
+    <button id="deskTournament" hidden>Tournament with friends</button>
     <p id="status" class="banner" role="status">Loading the game…</p>
 
     <div id="bar">
@@ -21,7 +25,9 @@
     <section id="lobby" class="panel" hidden>
       <h2 id="lobbyTitle">Players</h2>
       <ul id="players"></ul>
+      <p id="duelRule"><small>The winner of a duel decides whether the loser lives. A killed gladiator is gone for good.</small></p>
       <div id="places">
+        <button id="goTeam">2v2 battle</button>
         <button id="goCasino">Casino</button>
         <button id="goHome">My home</button>
         <button id="closePlayers" class="plain">Close</button>
@@ -34,6 +40,36 @@
       <button id="declineInvite" class="plain">Not now</button>
     </section>
 
+    <section id="party" class="panel" hidden>
+      <h2 id="partyTitle"></h2>
+      <p id="partyText"></p>
+      <form id="nameForm"><label for="nick">Your name</label> <input id="nick" maxlength="20" autocomplete="off"></form>
+      <div id="formats" class="chips"></div>
+      <div id="sides"></div>
+      <h2>Invite friends</h2>
+      <ul id="askList"></ul>
+      <button id="partyGo">Start</button>
+      <button id="partyQuit" class="plain">Leave</button>
+    </section>
+
+    <section id="trade" class="panel" hidden>
+      <h2 id="tradeTitle"></h2>
+      <p>Choose the gear to swap. Each of you gets what the other has in that slot. Or just give gold.</p>
+      <div class="deal head"><b>You</b><span></span><b id="tradeWith"></b></div>
+      <div class="deal"><span><label for="giveGold">Give</label> <input id="giveGold" type="number" min="0" step="1" value="0" inputmode="numeric"> <small id="tradePurse"></small></span><span></span><span id="theirGold"></span></div>
+      <div id="tradeSlots"></div>
+      <p id="tradeText" role="status"></p>
+      <button id="tradeOk">Agree</button>
+      <button id="tradeQuit" class="plain">Cancel</button>
+    </section>
+
+    <section id="bracket" class="panel" hidden>
+      <h2 id="bracketTitle"></h2>
+      <div id="rounds"></div>
+      <p id="bracketText" role="status"></p>
+      <button id="bracketQuit" class="plain"></button>
+    </section>
+
     <section id="challenge" class="panel" hidden>
       <p id="challengeText"></p>
       <button id="accept">Accept</button>
@@ -44,10 +80,12 @@
       <p id="turn" role="status"></p>
       <p id="prize" hidden></p>
       <ul id="team" hidden></ul>
+      <button id="spare">Spare</button>
+      <button id="kill" class="danger">Kill</button>
       <button id="leave">Return to town</button>
       <button id="stay" class="plain">Keep fighting</button>
     </section>
-    <button id="tag" hidden>Tag in partner (uses your turn)</button>
+    <button id="tag" hidden></button>
 
     <section id="select" class="panel side" hidden>
       <p id="theirPick" role="status"></p>
@@ -102,6 +140,7 @@
         <button id="hit">Hit</button>
         <button id="stand">Stand</button>
         <button id="double">Double</button>
+        <button id="split">Split</button>
       </span>
       <button id="goDecorate">Decorate</button>
       <button id="goInvite">Invite friends</button>

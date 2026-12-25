@@ -25,18 +25,24 @@ function value(hand) {
   while (total > 21 && aces--) total -= 10;
   return total;
 }
-const natural = hand => hand.length === 2 && value(hand) === 21;
+const worth = card => value([card]);
+// hand: {cards, bet, split, result, won}. 21 on a split hand is not a blackjack.
+const natural = h => !h.split && h.cards.length === 2 && value(h.cards) === 21;
+const canSplit = s => s.hands.length === 1 && s.hands[0].cards.length === 2 && worth(s.hands[0].cards[0]) === worth(s.hands[0].cards[1]);
 
 class Table {
   // pay(player, amount): amount is negative when a bet is taken. changed(): tell everyone.
-  constructor({ pay, changed, times = {}, cards = shoe }) {
-    Object.assign(this, { pay, changed, cards });
+  // allIn(player, amount): someone just put their last gold on the table.
+  constructor({ pay, changed, allIn = () => {}, times = {}, cards = shoe }) {
+    Object.assign(this, { pay, changed, allIn, cards });
     this.times = { bet: 15000, turn: 25000, done: 6000, ...times };
     this.seats = [];
     this.shoe = [];
     this.dealer = [];
     this.phase = 'bet'; // bet -> play -> done -> bet
-    this.turn = null;
+    this.turn = null; // the seat to move, and which of its hands
+    this.at = 0;
+    this.round = 0;
     this.timer = null;
     this.deadline = 0;
   }
@@ -50,7 +56,7 @@ class Table {
 
   sit(player) {
     if (this.seats.length >= SEATS) return false;
-    this.seats.push({ player, bet: 0, hand: [], result: '' });
+    this.seats.push({ player, bet: 0, hands: [], allIn: false });
     this.changed();
     return true;
   }
@@ -68,11 +74,18 @@ class Table {
     this.changed();
   }
 
+  stake(seat, amount) {
+    this.pay(seat.player, -amount);
+    seat.bet += amount;
+    if (seat.player.gold > 0 || seat.allIn) return;
+    seat.allIn = true;
+    this.allIn(seat.player, seat.bet);
+  }
+
   bet(player, amount) {
     const s = this.seats.find(x => x.player === player);
     if (!s || this.phase !== 'bet' || s.bet || !Number.isSafeInteger(amount) || amount < 1 || amount > player.gold) return;
-    s.bet = amount;
-    this.pay(player, -amount);
+    this.stake(s, amount);
     if (!this.deadline) this.wait(this.times.bet, () => this.deal());
     this.maybeDeal();
     this.changed();
@@ -88,63 +101,84 @@ class Table {
   deal() {
     if (this.shoe.length < 80) this.shoe = this.cards();
     this.phase = 'play';
+    this.round++;
     this.dealer = [];
     const inPlay = this.seats.filter(s => s.bet);
+    for (const s of inPlay) s.hands = [{ cards: [], bet: s.bet, split: false, result: '', won: 0 }];
     for (let k = 0; k < 2; k++) {
-      for (const s of inPlay) this.draw(s.hand);
+      for (const s of inPlay) this.draw(s.hands[0].cards);
       this.draw(this.dealer);
     }
-    if (natural(this.dealer)) this.finish();
+    if (this.dealerHas()) this.finish();
     else this.next(0);
     this.changed();
   }
 
+  dealerHas() { return natural({ cards: this.dealer }); }
+
   // Gives the turn to the first seat from i on that still has a decision to make.
   next(i) {
-    this.turn = this.seats.slice(i).find(s => s.bet && !natural(s.hand)) || null;
-    if (this.turn) this.wait(this.times.turn, () => this.move(this.turn.player, 'stand'));
+    this.turn = this.seats.slice(i).find(s => s.bet && !natural(s.hands[0])) || null;
+    this.at = 0;
+    if (this.turn) this.clock();
     else this.finish();
   }
+  clock() { this.wait(this.times.turn, () => this.move(this.turn.player, 'stand')); }
 
   move(player, what) {
     const s = this.turn;
     if (this.phase !== 'play' || !s || s.player !== player) return;
+    const h = s.hands[this.at];
     let over = what === 'stand';
     if (what === 'hit') {
-      this.draw(s.hand);
-      over = value(s.hand) >= 21;
+      this.draw(h.cards);
+      over = value(h.cards) >= 21;
     } else if (what === 'double') {
-      if (s.hand.length !== 2 || player.gold < s.bet) return;
-      this.pay(player, -s.bet);
-      s.bet *= 2;
-      this.draw(s.hand);
+      if (h.cards.length !== 2 || player.gold < h.bet) return;
+      this.stake(s, h.bet);
+      h.bet *= 2;
+      this.draw(h.cards);
       over = true;
+    } else if (what === 'split') {
+      if (!canSplit(s) || player.gold < h.bet) return;
+      this.stake(s, h.bet);
+      const aces = worth(h.cards[0]) === 11;
+      s.hands = h.cards.map(c => ({ ...h, cards: [c], split: true }));
+      for (const x of s.hands) this.draw(x.cards);
+      if (aces) this.at = 1; // split aces get one card each and no more moves
+      over = aces || value(s.hands[0].cards) === 21;
     } else if (what !== 'stand') return;
+    // On to this seat's second hand, then to the next seat.
+    while (over && this.at + 1 < s.hands.length) {
+      this.at++;
+      over = value(s.hands[this.at].cards) === 21;
+    }
     if (over) this.next(this.seats.indexOf(s) + 1);
-    else this.wait(this.times.turn, () => this.move(player, 'stand'));
+    else this.clock();
     this.changed();
   }
 
   finish() {
     this.turn = null;
     this.phase = 'done';
-    const inPlay = this.seats.filter(s => s.bet);
-    if (inPlay.some(s => value(s.hand) <= 21 && !natural(s.hand))) while (value(this.dealer) < 17) this.draw(this.dealer);
+    const hands = this.seats.flatMap(s => s.hands.map(h => [s, h]));
+    if (hands.some(([, h]) => value(h.cards) <= 21 && !natural(h))) while (value(this.dealer) < 17) this.draw(this.dealer);
     const d = value(this.dealer);
-    for (const s of inPlay) {
-      const v = value(s.hand);
+    const has = this.dealerHas();
+    for (const [s, h] of hands) {
+      const v = value(h.cards);
       let back = 0;
-      if (v > 21) s.result = 'bust';
-      else if (natural(s.hand) && !natural(this.dealer)) [s.result, back] = ['blackjack', s.bet + Math.floor(s.bet * 1.5)];
-      else if (natural(this.dealer) && !natural(s.hand)) s.result = 'lose';
-      else if (d > 21 || v > d) [s.result, back] = ['win', s.bet * 2];
-      else if (v === d) [s.result, back] = ['push', s.bet];
-      else s.result = 'lose';
-      s.won = back - s.bet;
+      if (v > 21) h.result = 'bust';
+      else if (natural(h) && !has) [h.result, back] = ['blackjack', h.bet + Math.floor(h.bet * 1.5)];
+      else if (has && !natural(h)) h.result = 'lose';
+      else if (d > 21 || v > d) [h.result, back] = ['win', h.bet * 2];
+      else if (v === d) [h.result, back] = ['push', h.bet];
+      else h.result = 'lose';
+      h.won = back - h.bet;
       if (back) this.pay(s.player, back);
     }
     this.wait(this.times.done, () => {
-      for (const s of this.seats) Object.assign(s, { bet: 0, hand: [], result: '', won: 0 });
+      for (const s of this.seats) Object.assign(s, { bet: 0, hands: [], allIn: false });
       this.dealer = [];
       this.phase = 'bet';
       this.wait(0);
@@ -156,10 +190,15 @@ class Table {
     const hide = this.phase === 'play';
     return {
       phase: this.phase,
+      round: this.round,
       left: this.deadline ? Math.max(0, this.deadline - Date.now()) : 0,
       dealer: this.dealer.map((c, i) => (hide && i === 1 ? '?' : c)),
       dealerValue: this.dealer.length ? value(hide ? this.dealer.slice(0, 1) : this.dealer) : 0,
-      seats: this.seats.map(s => ({ id: s.player.pub, bet: s.bet, hand: s.hand, value: value(s.hand), result: s.result, won: s.won || 0, turn: s === this.turn })),
+      seats: this.seats.map(s => ({
+        id: s.player.pub, bet: s.bet, allIn: s.allIn, turn: s === this.turn, split: s === this.turn && canSplit(s),
+        won: s.hands.reduce((n, h) => n + h.won, 0),
+        hands: s.hands.map((h, i) => ({ cards: h.cards, bet: h.bet, value: value(h.cards), result: h.result, won: h.won, turn: s === this.turn && i === this.at })),
+      })),
     };
   }
 }
