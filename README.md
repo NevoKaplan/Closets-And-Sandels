@@ -1,5 +1,7 @@
 # Swords and Sandals 2: LAN multiplayer
 
+https://closets-and-sandels.onrender.com/
+
 One PC runs the server. Everyone else on the network opens a link in a browser.
 
 ## Play
