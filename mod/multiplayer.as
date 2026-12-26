@@ -1,10 +1,10 @@
 // Runs on the first frame of the game, before any original script. Everything
 // multiplayer lives in _global.mp and attaches itself at runtime from mp.tick.
-// Every match is two sides of one or two fighters, one of each side in the arena at
-// a time. A client sees its own side as "hero" and the other side as "villain", so
-// the two sides see the fight mirrored left/right. Each fighter is played by a
-// person or by the computer. The computer's choices are made by a client on the
-// opposite side (see mp.runs), and everyone else replays what they receive.
+// Every match is two sides of one or two fighters. A client sees its own side on the
+// left, so the two sides see the fight mirrored left/right. One against one uses the
+// game's own "hero" and "villain"; two against two is further down ("squad").
+// Each fighter is played by a person or by the computer. The computer's choices are
+// made by one client and everyone else replays them.
 if(_global.mp == undefined)
 {
    _global.mp = new Object();
@@ -259,22 +259,10 @@ _global.mp.freshen = function(c)
       j++;
    }
 };
-// True while someone else is playing the fighter my side has in the arena.
-_global.mp.watching = function()
-{
-   var m = _global.mp;
-   return m.heroIdx != m.me;
-};
-// True if this client makes the choices for the computer fighter on the other side.
+// True if this client makes the choices for a computer opponent.
 _global.mp.runs = function()
 {
-   var m = _global.mp;
-   return m.foes[m.foeIdx].mpBot == true && (m.heroIdx == m.me || m.team[m.heroIdx].mpBot == true);
-};
-_global.mp.roster = function()
-{
-   var m = _global.mp;
-   return String(m.heroIdx) + String(m.foeIdx);
+   return _global.mp.foes[0].mpBot == true;
 };
 // Puts a fighter's looks and gear on an arena figure that wore someone else's.
 _global.mp.dress = function(c, a)
@@ -300,74 +288,6 @@ _global.mp.dress = function(c, a)
       _root.itemglow(a.weapon,c.weapon_enchantment_type,c.weapon_enchantment_potency);
    }
 };
-// Brings teammate or enemy number idx into the arena. side is "hero" or "villain".
-_global.mp.bringIn = function(side, idx)
-{
-   var m = _global.mp;
-   var g = _root.arena.gladiators;
-   var a = g[side];
-   var old = _root.game[side];
-   var c;
-   var i;
-   // Temporary spells end for whoever leaves.
-   old.strength = old.backup_strength;
-   old.speed = old.backup_speed;
-   old.attack = old.backup_attack;
-   old.defence = old.backup_defence;
-   i = 0;
-   while(i < m.spellFields.length)
-   {
-      a[m.spellFields[i]] = -1;
-      i++;
-   }
-   var limbs = new Array("Rfoot","Lfoot","Rlowerleg","Llowerleg","Rlowerarm","Llowerarm","Rupperarm","Lupperarm");
-   i = 0;
-   while(i < limbs.length)
-   {
-      a[limbs[i]].blendMode = "normal";
-      i++;
-   }
-   if(side == "hero")
-   {
-      m.heroIdx = idx;
-      c = m.team[idx];
-      _root.arena.combat_panel.herotext = c.character_name;
-   }
-   else
-   {
-      m.foeIdx = idx;
-      c = m.foes[idx];
-      _root.arena.combat_panel.villaintext = c.character_name;
-   }
-   _root.game[side] = c;
-   c.psyche_up = 1;
-   var sign = 1;
-   if(a._xscale < 0)
-   {
-      sign = -1;
-   }
-   a.gotoAndStop("Standing");
-   a._yscale = 80 + Math.round(c.strength / 1.5);
-   a._xscale = sign * a._yscale;
-   a.oldscale = a._yscale;
-   m.dress(c,a);
-   m.dress(c,g[side + "_shadow"]);
-};
-// A fighter with a teammate left has fallen. Show it, then bring in the teammate.
-_global.mp.finishKo = function(ov, oldnext)
-{
-   var m = _global.mp;
-   if(m.ko == "hero")
-   {
-      m.bringIn("hero",1 - m.heroIdx);
-   }
-   else
-   {
-      m.bringIn("villain",1 - m.foeIdx);
-   }
-   m.ko = null;
-   m.endPhase(ov,oldnext);
-};
 _global.mp.endPhase = function(ov, oldnext)
 {
    var m = _global.mp;
@@ -389,26 +309,13 @@ _global.mp.take = function()
       return undefined;
    }
    m.waiting = false;
-   // act;decision;seed;roster;state;side of whoever sent it
+   // act;decision;seed;00;state;side of whoever sent it
    var act = m.queue.shift().split(";");
    m.flipped = act[5] != m.side;
    if(m.flipped)
    {
       act[1] = m.mirror(act[1]);
-      act[3] = act[3].charAt(1) + act[3].charAt(0);
       act[4] = m.flipState(act[4]);
-   }
-   if(act[3] != m.roster())
-   {
-      m.drift += 1;
-      if(Number(act[3].charAt(0)) != m.heroIdx)
-      {
-         m.bringIn("hero",Number(act[3].charAt(0)));
-      }
-      if(Number(act[3].charAt(1)) != m.foeIdx)
-      {
-         m.bringIn("villain",Number(act[3].charAt(1)));
-      }
    }
    if(m.phases > 1 && m.rules(m.endState) != m.rules(act[4]))
    {
@@ -424,25 +331,8 @@ _global.mp.give = function(ov, decision)
    var seed = 1 + Math.floor(Math.random() * 2147483000);
    m.settle();
    var mine = m.pack();
-   m.tell("act;" + decision + ";" + seed + ";" + m.roster() + ";" + mine + ";" + m.side);
+   m.tell("act;" + decision + ";" + seed + ";00;" + mine + ";" + m.side);
    m.beginAction(ov,seed,mine,false);
-};
-_global.mp.tellTeam = function()
-{
-   var m = _global.mp;
-   var line = "team;" + m.heroIdx + ";" + m.foeIdx;
-   var all = m.team.concat(m.foes);
-   var i = 0;
-   while(i < all.length)
-   {
-      line += ";" + Math.max(0,m.num(all[i].hitpoints)) + ";" + all[i].hitpointsmax;
-      i++;
-   }
-   if(line != m.teamLine)
-   {
-      m.teamLine = line;
-      m.tell(line);
-   }
 };
 // Called once per match, as soon as the arena and its fighters exist.
 _global.mp.attach = function(ov)
@@ -450,6 +340,13 @@ _global.mp.attach = function(ov)
    var m = _global.mp;
    m.ov = ov;
    m.attached = true;
+   if(m.squad)
+   {
+      m.arrange(ov);
+      m.needSkip = false;
+      _root.arena.about_fight_mov.about_fight_text = "Two against two. Nobody dies in this fight.";
+      return undefined;
+   }
    if(m.mode == "versus")
    {
       _root.arena.about_fight_mov.about_fight_text = "The winner decides who lives.";
@@ -513,6 +410,834 @@ _global.mp.reply = function()
    };
    _global.server_return = next.what;
    _root.handleResult(event);
+};
+// ---- 2v2: all four fighters in the arena at once ----
+// Sides take turns. On a side's turn each of its fighters acts once, in whatever order
+// they choose. Every choice goes through the server, which puts them in order, and all
+// games (the chooser's too) play them from there.
+// Fighters are numbered locally 0, 1 (my side) and 2, 3 (the other side). Messages use
+// shared numbers and positions, as side 0 sees them. The game's own code only knows a
+// "hero" and a "villain": for each action those names point at the actor and target.
+_global.mp.seat = function(i)
+{
+   if(_global.mp.side == "1")
+   {
+      return (i + 2) % 4;
+   }
+   return i;
+};
+_global.mp.standing = function(i)
+{
+   return _global.mp.all[i].mpDown != true;
+};
+// Puts each fighter in the arena. Teammates stand in separate lanes.
+_global.mp.arrange = function(ov)
+{
+   var m = _global.mp;
+   var arena = _root.arena;
+   var g = arena.gladiators;
+   m.all = m.team.concat(m.foes);
+   m.clips = new Array(g.hero,null,g.villain,null);
+   m.shadows = new Array(g.hero_shadow,null,g.villain_shadow,null);
+   m.labels = new Array();
+   g.hero_shadow.swapDepths(290);
+   g.villain_shadow.swapDepths(291);
+   var i = 0;
+   while(i < 4)
+   {
+      var c = m.all[i];
+      if(i % 2 == 1)
+      {
+         var look = new Object();
+         look.charDNA = c.charDNA;
+         m.clips[i] = g.attachMovie("hero_battle","mp_fighter" + i,297 + (i + 1) / 2);
+         _root.skincharacter(look,m.clips[i]);
+         look = new Object();
+         look.charDNA = c.charDNA;
+         m.shadows[i] = g.attachMovie("hero_battle","mp_shadow" + i,291 + (i + 1) / 2);
+         _root.skincharacter(look,m.shadows[i]);
+         if(_global.current_arena == 6)
+         {
+            m.shadows[i]._alpha = 30;
+         }
+         else
+         {
+            var dark = new Color(m.shadows[i]);
+            dark.setTransform({ra:"0",rb:"0",ga:"0",gb:"0",ba:"0",bb:"0",aa:"100",ab:"0"});
+         }
+      }
+      var a = m.clips[i];
+      a.mpLane = 200;
+      a._x = -250;
+      if(i % 2 == 1)
+      {
+         a.mpLane = 160;
+         a._x = -400;
+      }
+      if(i > 1)
+      {
+         a._x = - a._x;
+         a.mpIndex = i;
+         a.onRelease = function()
+         {
+            _global.mp.aim(this.mpIndex);
+         };
+      }
+      a._y = a.mpLane;
+      a._yscale = 80 + Math.round(c.strength / 1.5);
+      a._xscale = a._yscale;
+      a.oldscale = a._yscale;
+      a.gotoAndPlay("Standing");
+      c.psyche_up = 1;
+      c.staminaleft = c.staminamax;
+      m.shadows[i].mpOwner = a;
+      m.shadows[i]._y = a.mpLane;
+      m.shadows[i].onEnterFrame = function()
+      {
+         this.gotoAndStop(this.mpOwner._currentframe);
+         this.weapon.gotoAndStop(1);
+         this._x = this.mpOwner._x;
+         this._xscale = this.mpOwner._xscale;
+         this._yscale = - Math.round(this.mpOwner._yscale / 4);
+      };
+      a.watch("onEnterFrame",function(prop, oldval, newval)
+      {
+         if(_global.mp.on && _global.mp.busy && typeof newval == "function")
+         {
+            return _global.mp.hookSquad(_global.mp.ov,this,newval);
+         }
+         return newval;
+      });
+      var label = m.sign(g,"mp_label" + i,3000 + i,0,0,15,c.character_name);
+      label.createEmptyMovieClip("bar",2);
+      var mark = label.createEmptyMovieClip("mark",3);
+      mark.lineStyle(2,0,100);
+      if(i == m.me)
+      {
+         m.poly(mark,16763904,"-8,-13 8,-13 0,-2");
+      }
+      else
+      {
+         m.poly(mark,14491428,"-11,-17 11,-17 0,-2");
+         mark._visible = false;
+      }
+      m.labels[i] = label;
+      i++;
+   }
+   // The original bottles show two fighters. The page shows all four instead.
+   var panel = arena.combat_panel;
+   var k;
+   for(k in panel)
+   {
+      if(panel[k]._y > -100)
+      {
+         panel[k]._x += 5000;
+      }
+   }
+   g.overlay_villain._visible = false;
+   ov._visible = false;
+   arena.getfightdistance = function()
+   {
+      var g2 = _root.arena.gladiators;
+      _root.arena.fightdistance = Math.round(Math.abs(g2.hero._x - g2.villain._x));
+      _root.arena.midwaypoint = Math.round(_root.arena.fightdistance / 2);
+   };
+   arena.combatscale = m.frameAll;
+   // Endings are decided in mp.endAction, never by the original screens.
+   arena.gotoAndPlay = function()
+   {
+   };
+   m.acted = new Array(false,false,false,false);
+   m.turnSide = 1;
+   if(m.first)
+   {
+      m.turnSide = 0;
+   }
+   m.faceAll();
+};
+// The camera keeps everyone who is still standing in view.
+_global.mp.frameAll = function()
+{
+   var m = _global.mp;
+   var arena = _root.arena;
+   var g = arena.gladiators;
+   var low = 9999;
+   var high = -9999;
+   var i = 0;
+   while(i < 4)
+   {
+      if(m.standing(i))
+      {
+         low = Math.min(low,m.clips[i]._x);
+         high = Math.max(high,m.clips[i]._x);
+      }
+      i++;
+   }
+   var half = Math.round((high - low) / 2);
+   g.midway_focus._x = low + half;
+   var spot = {x:g.midway_focus._x,y:0};
+   g.localToGlobal(spot);
+   if(spot.x < 310)
+   {
+      g._x += (310 - spot.x) / 8;
+   }
+   if(spot.x > 330)
+   {
+      g._x -= (spot.x - 330) / 8;
+   }
+   var limits = new Array(340,60,460,50,760,30,1500,20);
+   _global.maxscale = 10;
+   i = limits.length - 2;
+   while(i >= 0)
+   {
+      if(half <= limits[i])
+      {
+         _global.maxscale = limits[i + 1];
+      }
+      i -= 2;
+   }
+   var gap = _global.maxscale - _global.zoomscale;
+   if(Math.abs(gap) < 4)
+   {
+      _global.zoomscale = _global.maxscale;
+   }
+   else
+   {
+      _global.zoomscale += Math.round(gap / 5);
+   }
+   g._xscale = g._yscale = Math.ceil(_global.zoomscale);
+   arena.crowd._y = -200 + Math.ceil(_global.zoomscale);
+};
+_global.mp.drawLabels = function()
+{
+   var m = _global.mp;
+   var s = 7500 / _root.arena.gladiators._xscale;
+   var i = 0;
+   while(i < 4)
+   {
+      var a = m.clips[i];
+      var c = m.all[i];
+      var label = m.labels[i];
+      label._xscale = label._yscale = s;
+      label._x = a._x;
+      label._y = a._y - 2.1 * Math.abs(a._yscale) - 0.36 * s;
+      if(i % 2 == 1)
+      {
+         label._y -= 0.3 * s;
+      }
+      label.mark._visible = i == m.me && m.standing(i) || m.open && i == m.aimed;
+      var hp = Math.max(0,m.num(c.hitpoints));
+      if(label.mpHp != hp)
+      {
+         label.mpHp = hp;
+         var bar = label.bar;
+         bar.clear();
+         bar.lineStyle(1,0,100);
+         m.poly(bar,4194304,"-30,24 30,24 30,30 -30,30");
+         if(hp > 0)
+         {
+            var x = -30 + 60 * Math.min(1,hp / c.hitpointsmax);
+            m.poly(bar,14491428,"-30,24 " + x + ",24 " + x + ",30 -30,30");
+         }
+      }
+      if(!m.standing(i))
+      {
+         label._alpha = 50;
+      }
+      i++;
+   }
+};
+_global.mp.look = function(i, j)
+{
+   var a = _global.mp.clips[i];
+   var d = _global.mp.clips[j]._x - a._x;
+   var size = Math.abs(a._yscale);
+   if(d > 0 || d == 0 && i < 2)
+   {
+      a.gladiator_dir = "right";
+      a._xscale = size;
+   }
+   else
+   {
+      a.gladiator_dir = "left";
+      a._xscale = - size;
+   }
+};
+_global.mp.nearest = function(i)
+{
+   var m = _global.mp;
+   var best = -1;
+   var from = 2;
+   if(i > 1)
+   {
+      from = 0;
+   }
+   var j = from;
+   while(j < from + 2)
+   {
+      if(m.standing(j) && (best < 0 || Math.abs(m.clips[j]._x - m.clips[i]._x) < Math.abs(m.clips[best]._x - m.clips[i]._x)))
+      {
+         best = j;
+      }
+      j++;
+   }
+   return best;
+};
+_global.mp.faceAll = function()
+{
+   var m = _global.mp;
+   var i = 0;
+   while(i < 4)
+   {
+      var j = m.nearest(i);
+      if(m.standing(i) && j >= 0)
+      {
+         m.look(i,j);
+      }
+      i++;
+   }
+};
+// Points the game's "hero" and "villain" at two of the four fighters.
+_global.mp.pair = function(h, v)
+{
+   var m = _global.mp;
+   var g = _root.arena.gladiators;
+   g.hero = m.clips[h];
+   g.villain = m.clips[v];
+   _root.game.hero = m.all[h];
+   _root.game.villain = m.all[v];
+   m.look(h,v);
+   m.look(v,h);
+   _root.arena.getfightdistance();
+};
+_global.mp.packAll = function()
+{
+   var m = _global.mp;
+   var o = new Array();
+   var n = 0;
+   while(n < 4)
+   {
+      var i = m.seat(n);
+      var f = m.packChar(m.all[i],m.clips[i]).split(",");
+      if(m.side == "1")
+      {
+         f[0] = 0 - Number(f[0]);
+      }
+      o.push(f.join(","));
+      n++;
+   }
+   return o.join("|");
+};
+_global.mp.unpackAll = function(state)
+{
+   var m = _global.mp;
+   var p = state.split("|");
+   var n = 0;
+   while(n < 4)
+   {
+      var i = m.seat(n);
+      var f = p[n].split(",");
+      if(m.side == "1")
+      {
+         f[0] = 0 - Number(f[0]);
+      }
+      m.unpackChar(f.join(","),m.all[i],m.clips[i],1);
+      m.clips[i]._y = m.clips[i].mpLane;
+      _root.battlevalues(m.all[i]);
+      // Who is down follows from the shared state, so games can never disagree on it.
+      if(m.all[i].hitpoints > 0 && m.all[i].mpDown == true)
+      {
+         m.all[i].mpDown = false;
+         m.clips[i].gotoAndPlay("Standing");
+      }
+      else if(m.all[i].hitpoints <= 0 && m.all[i].mpDown != true)
+      {
+         m.all[i].mpDown = true;
+         m.clips[i].gotoAndPlay("Yield1");
+      }
+      n++;
+   }
+   m.faceAll();
+};
+// The parts of the state every game must agree on. Like mp.rules, for four.
+_global.mp.rulesAll = function(state)
+{
+   var p = state.split("|");
+   var i = 0;
+   while(i < p.length)
+   {
+      var f = p[i].split(",");
+      p[i] = f.slice(1,f.length - 13).join(",");
+      i++;
+   }
+   return p.join("|");
+};
+_global.mp.hasEffect = function(c)
+{
+   return c.burning == true || c.frozen == true || c.poison == true || c.life_stolen == true;
+};
+_global.mp.pickTarget = function(i)
+{
+   var m = _global.mp;
+   var c = m.all[i];
+   if(c.mpBy != undefined)
+   {
+      // Burning, poison and the like take their strength from whoever caused them,
+      // and a taunted fighter goes for whoever taunted them.
+      if(m.hasEffect(c) || (c.taunted1 == true || c.taunted2 == true) && m.standing(c.mpBy))
+      {
+         return c.mpBy;
+      }
+   }
+   if(i == m.me && m.aimed != undefined && m.standing(m.aimed))
+   {
+      return m.aimed;
+   }
+   return m.nearest(i);
+};
+// Things the game makes a fighter do instead of choosing. Same rules as the original.
+_global.mp.mustDo = function(c, dir)
+{
+   var what;
+   if(c.ammo_left <= 0 && c.equipped_weapon == 2)
+   {
+      what = "swap_weapons";
+   }
+   if(what == undefined && c.staminaleft <= 0)
+   {
+      what = "rest";
+   }
+   var list = new Array("taunted1","charge" + dir,"taunted2","run" + dir,"frozen","frozen","burning","burning","poison","poisoned","life_stolen","life_stolen");
+   var i = 0;
+   while(i < list.length)
+   {
+      if(c[list[i]] == true)
+      {
+         c[list[i]] = false;
+         if(what == undefined)
+         {
+            what = list[i + 1];
+         }
+      }
+      i += 2;
+   }
+   return what;
+};
+_global.mp.canAct = function(i)
+{
+   var m = _global.mp;
+   return Math.floor(i / 2) == m.turnSide && m.standing(i) && !m.acted[i];
+};
+// One client makes the computer fighters' choices: the first player by shared number.
+_global.mp.runner = function()
+{
+   var m = _global.mp;
+   var n = 0;
+   while(n < 4)
+   {
+      if(m.all[m.seat(n)].mpBot != true)
+      {
+         return m.seat(n) == m.me;
+      }
+      n++;
+   }
+   return false;
+};
+_global.mp.submit = function(i, target, decision)
+{
+   var m = _global.mp;
+   if(m.side == "1")
+   {
+      decision = m.mirror(decision);
+   }
+   m.open = false;
+   m.ov._visible = false;
+   m.sentFor = m.phases;
+   _root.delete_tooltips();
+   m.tell("act;" + decision + ";" + (1 + Math.floor(Math.random() * 2147483000)) + ";" + m.seat(i) + m.seat(target) + ";" + m.packAll() + ";" + m.side + ";" + m.phases + ";" + m.num(_global.crowd_interest));
+};
+// Stands in for the game's getphase, which every menu button calls.
+_global.mp.gate = function(what)
+{
+   var m = _global.mp;
+   if(m.open && !m.over)
+   {
+      m.submit(m.me,m.aimed,what);
+   }
+};
+_global.mp.openMenu = function()
+{
+   var m = _global.mp;
+   m.aimed = m.pickTarget(m.me);
+   m.pair(m.me,m.aimed);
+   var forced = m.mustDo(m.all[m.me],m.clips[m.me].gladiator_dir);
+   if(forced != undefined)
+   {
+      m.submit(m.me,m.aimed,forced);
+      return undefined;
+   }
+   // Going back to the start of the menu brings the original getphase back, which would
+   // play a private round against the computer. So the menu only shows, and only counts
+   // as open, once mp.showMenu has put the gate in its place.
+   m.open = false;
+   m.opening = 3;
+   m.ov._visible = false;
+   m.ov.getphase = undefined;
+   m.ov.gotoAndPlay("initialise");
+};
+_global.mp.showMenu = function()
+{
+   var m = _global.mp;
+   m.opening -= 1;
+   if(m.ov.getphase == undefined && m.opening > 0)
+   {
+      return undefined;
+   }
+   m.opening = 0;
+   m.ov.getphase = m.gate;
+   m.open = true;
+   m.ov._visible = true;
+   m.tell("turn;you");
+};
+// The player clicked an enemy.
+_global.mp.aim = function(i)
+{
+   var m = _global.mp;
+   if(!m.squad || !(i == 2 || i == 3) || !m.standing(i))
+   {
+      return undefined;
+   }
+   if((m.open || m.opening > 0) && i != m.aimed)
+   {
+      m.aimed = i;
+      _root.delete_tooltips();
+      m.openMenu();
+   }
+   m.aimed = i;
+};
+_global.mp.botTurn = function()
+{
+   var m = _global.mp;
+   var n = 0;
+   var i = -1;
+   while(n < 4)
+   {
+      var j = m.seat(n);
+      if(m.canAct(j))
+      {
+         if(m.all[j].mpBot != true)
+         {
+            // People on the same side go before their computer partner.
+            return undefined;
+         }
+         if(i < 0)
+         {
+            i = j;
+         }
+      }
+      n++;
+   }
+   if(i < 0)
+   {
+      return undefined;
+   }
+   var target = m.pickTarget(i);
+   // The game's own computer player always decides for the "villain".
+   m.pair(target,i);
+   var ov = m.ov;
+   ov.villaindecisionA = "walk" + m.clips[i].gladiator_dir;
+   if(m.choose != undefined)
+   {
+      m.seed = 1 + Math.floor(Math.random() * 2147483000);
+      m.replaying = false;
+      ov.villaindecisionA = "rest";
+      m.choose.call(ov);
+   }
+   m.submit(i,target,ov.villaindecisionA);
+};
+_global.mp.play = function(act)
+{
+   var m = _global.mp;
+   var ov = m.ov;
+   if(m.phases > 0 && m.rulesAll(m.endState) != m.rulesAll(act[4]))
+   {
+      m.drift += 1;
+      m.driftInfo = m.endState + " <> " + act[4];
+   }
+   m.open = false;
+   m.opening = 0;
+   m.busy = true;
+   m.waiting = false;
+   m.stepped = false;
+   ov._visible = false;
+   _root.delete_tooltips();
+   m.seed = Number(act[2]);
+   m.draws = 0;
+   m.replaying = m.side == "1";
+   if(m.replaying)
+   {
+      act[1] = m.mirror(act[1]);
+   }
+   m.actor = m.seat(Number(act[3].charAt(0)));
+   m.victim = m.seat(Number(act[3].charAt(1)));
+   m.unpackAll(act[4]);
+   m.pair(m.actor,m.victim);
+   // What the original getphase does.
+   ov.attacker = null;
+   ov.defender = null;
+   ov.bullet = null;
+   ov.decisionA = act[1];
+   ov.villaindecisionA = "mp_wait";
+   ov.turnphase = 2;
+   ov.inventory_overlay.removeMovieClip();
+   ov.inv_struck = false;
+   ov.demand_move = 1;
+   ov.taunttimer = 0;
+   ov.bullet_in_air = false;
+   ov.damage = 0;
+   ov.criticalhit = 0;
+   _global.crowd_interest = Number(act[7]);
+   _global.crowd_action = 0;
+   _global.battle_action = 1;
+   _global.phasecomplete = true;
+   ov.gotoAndStop("heroactions");
+   ov.play();
+};
+_global.mp.hookSquad = function(ov, avatar, oldframe)
+{
+   var m = _global.mp;
+   var oldnext = ov.nextphase;
+   m.choose = ov.villainChooseAction;
+   m.shareDice(ov);
+   ov.villainChooseAction = function()
+   {
+      ov.villaindecisionA = "mp_wait";
+   };
+   ov.changeCombatants = function()
+   {
+   };
+   // Who has fallen is settled at the end of the action.
+   ov.death = function()
+   {
+   };
+   ov.cast_spell_icon = function(who, spell)
+   {
+      var panel = _root.arena.combat_panel;
+      var x = 60;
+      if(who._x > _root.arena.gladiators.midway_focus._x)
+      {
+         x = 580;
+      }
+      var icon = panel.attachMovie("cast_spell_image","cast_spell_image",panel.getNextHighestDepth(),{_x:x,_y:0});
+      icon.inventory_icons.gotoAndStop(spell);
+      icon.inventory_icons.battlebutton._visible = false;
+      icon.spellname = _root["inventory" + spell][1];
+   };
+   ov.nextphase = function()
+   {
+      var m2 = _global.mp;
+      if(m2.stepped || !m2.busy)
+      {
+         return undefined;
+      }
+      m2.stepped = true;
+      m2.settle();
+      // Past the last step, so the original neither changes sides nor starts a round.
+      _global.battle_action = 5;
+      oldnext.call(ov);
+      m2.endAction(ov);
+   };
+   m.look(m.actor,m.victim);
+   m.look(m.victim,m.actor);
+   ov.attack_chances(ov.game_attacker,ov.game_defender);
+   return function()
+   {
+      var m2 = _global.mp;
+      m2.stepped = false;
+      if(m2.busy)
+      {
+         oldframe.call(avatar);
+      }
+   };
+};
+_global.mp.endAction = function(ov)
+{
+   var m = _global.mp;
+   var g = _root.arena.gladiators;
+   var i = 1;
+   while(i <= 20)
+   {
+      // Falling rocks must not land during someone else's action.
+      g["boulder_combat" + i].removeMovieClip();
+      i++;
+   }
+   var hurt = m.all[m.victim];
+   if(m.hasEffect(hurt) || hurt.taunted1 == true || hurt.taunted2 == true)
+   {
+      hurt.mpBy = m.actor;
+   }
+   i = 0;
+   while(i < 4)
+   {
+      var c = m.all[i];
+      var a = m.clips[i];
+      delete a.onEnterFrame;
+      // Not null: the original would start a finished taunt over again. Every action
+      // starts from a clean slate in mp.unpackChar.
+      a.struck = false;
+      a._y = a.mpLane;
+      a._x = Math.max(-2100,Math.min(2100,a._x));
+      if(i == m.actor || i == m.victim || c.hitpoints <= 0)
+      {
+         if(c.mpDown == true || c.hitpoints <= 0)
+         {
+            c.hitpoints = 0;
+            c.psyche_up = 1;
+            if(!c.mpDown || i == m.actor || i == m.victim)
+            {
+               a.gotoAndPlay("Yield1");
+            }
+            c.mpDown = true;
+         }
+         else if(c.psyche_up == 2)
+         {
+            a.gotoAndStop("psyche_charging");
+         }
+         else if(c.psyche_up == 3)
+         {
+            a.gotoAndStop("psyche_charging2");
+         }
+         else
+         {
+            a.gotoAndPlay("Standing");
+         }
+      }
+      i++;
+   }
+   m.phases += 1;
+   m.acted[m.actor] = true;
+   m.botTimer = 12;
+   var lost = !m.standing(0) && !m.standing(1);
+   var won = !m.standing(2) && !m.standing(3);
+   if(won || lost)
+   {
+      m.over = true;
+      m.endTimer = 60;
+      m.ending = "lose";
+      if(won && (!lost || m.actor < 2))
+      {
+         m.ending = "win";
+      }
+   }
+   else if(!m.canAct(m.turnSide * 2) && !m.canAct(m.turnSide * 2 + 1))
+   {
+      m.turnSide = 1 - m.turnSide;
+      m.acted = new Array(false,false,false,false);
+   }
+   m.faceAll();
+   m.busy = false;
+   // The end of a menu, where the game just stops. The frames after an action loop.
+   ov.gotoAndStop(51);
+   m.endState = m.packAll();
+};
+_global.mp.squadTick = function()
+{
+   var m = _global.mp;
+   var ov = m.ov;
+   m.drawLabels();
+   m.tellSquad();
+   if(m.over)
+   {
+      m.open = false;
+      ov._visible = false;
+      if(m.endTimer > 0)
+      {
+         m.endTimer -= 1;
+         if(m.endTimer == 0)
+         {
+            m.finished(m.ending);
+         }
+      }
+      return undefined;
+   }
+   if(m.busy || _root.arena._currentframe < 71)
+   {
+      return undefined;
+   }
+   while(m.queue.length > 0)
+   {
+      var act = m.queue.shift().split(";");
+      if(Number(act[6]) == m.phases)
+      {
+         m.play(act);
+         return undefined;
+      }
+   }
+   if(m.opening > 0)
+   {
+      m.showMenu();
+      return undefined;
+   }
+   if(m.sentFor == m.phases || m.open)
+   {
+      return undefined;
+   }
+   if(m.canAct(m.me))
+   {
+      m.openMenu();
+      return undefined;
+   }
+   if(!m.waiting)
+   {
+      m.waiting = true;
+      m.tell("turn;them");
+   }
+   if(m.botTimer > 0)
+   {
+      m.botTimer -= 1;
+   }
+   else if(m.runner())
+   {
+      m.botTurn();
+   }
+};
+// team;who I am aiming at;who is acting;who still acts this turn;then six numbers each
+_global.mp.tellSquad = function()
+{
+   var m = _global.mp;
+   var line = "";
+   var due = "";
+   var i = 0;
+   while(i < 4)
+   {
+      var c = m.all[i];
+      line += ";" + Math.max(0,Math.round(m.num(c.hitpoints))) + ";" + m.num(c.hitpointsmax) + ";" + Math.max(0,Math.round(m.num(c.staminaleft))) + ";" + m.num(c.staminamax) + ";" + Math.max(0,Math.round(m.num(c.armourclass))) + ";" + m.num(c.armourclass_max);
+      if(m.canAct(i))
+      {
+         due += "1";
+      }
+      else
+      {
+         due += "0";
+      }
+      i++;
+   }
+   var aimed = -1;
+   var actor = -1;
+   if(m.open)
+   {
+      aimed = m.aimed;
+   }
+   if(m.busy)
+   {
+      actor = m.actor;
+   }
+   line = "team;" + aimed + ";" + actor + ";" + due + line;
+   if(line != m.teamLine)
+   {
+      m.teamLine = line;
+      m.tell(line);
+   }
 };
 // ---- Town: other players and the synagogue ----
 // Places to stand, as x, y, scale. The player's own gladiator is at 0, 180.
@@ -1214,6 +1939,8 @@ _global.mp.decorate = function()
       m.oldTooltips = _root.tooltips;
       _root.tooltips = m.tooltips;
    }
+   // The "Play more games" advert on the title screen.
+   _root.skin_moregames._visible = false;
    var t = _root.townsquare;
    if(t.hero != undefined && t.town != undefined)
    {
@@ -1272,6 +1999,15 @@ _global.mp.tick = function()
    }
    if(!m.on)
    {
+      m.saveTimer = m.num(m.saveTimer) + 1;
+      if(m.saveTimer >= 25)
+      {
+         m.saveTimer = 0;
+         if(m.inTown())
+         {
+            m.autosave();
+         }
+      }
       m.decorate();
       return undefined;
    }
@@ -1284,6 +2020,11 @@ _global.mp.tick = function()
       }
       return undefined;
    }
+   if(m.squad)
+   {
+      m.squadTick();
+      return undefined;
+   }
    if(m.needSkip)
    {
       if(_root.arena._currentframe >= 71 && ov.turnphase == 1)
@@ -1294,35 +2035,19 @@ _global.mp.tick = function()
       }
       return undefined;
    }
-   if(m.team.length > 1)
-   {
-      m.tellTeam();
-      ov._visible = !m.watching();
-      if(m.watching() && !m.over && ov.turnphase == 1 && _root.arena._currentframe >= 71)
-      {
-         ov.getphase("mp_watch");
-      }
-   }
-   var mine = ov.turnphase == 1 && !m.over && !m.watching();
+   var mine = ov.turnphase == 1 && !m.over;
    if(mine && !m.myTurn)
    {
       m.tell("turn;you");
    }
    m.myTurn = mine;
 };
-// Runs after the game has defined this round's functions. Returns the new handler.
-_global.mp.hookFight = function(ov, avatar, oldframe)
+// Replaces the parts of the fight that roll their own dice or run on a clock, so that
+// every game gets the same result.
+_global.mp.shareDice = function(ov)
 {
-   var m = _global.mp;
-   var oldnext = ov.nextphase;
-   var olddeath = ov.death;
    var oldremove = ov.remove_armour;
-   var oldchoose = ov.villainChooseAction;
-   ov.randomBetween = m.rb;
-   ov.villainChooseAction = function()
-   {
-      ov.villaindecisionA = "mp_wait";
-   };
+   ov.randomBetween = _global.mp.rb;
    ov.remove_armour = function(c, a, dir)
    {
       if(ov.phase_decision == "cast_weaken_armour")
@@ -1344,6 +2069,19 @@ _global.mp.hookFight = function(ov, avatar, oldframe)
       {
          _global.mp.tween = null;
       };
+   };
+};
+// Runs after the game has defined this round's functions. Returns the new handler.
+_global.mp.hookFight = function(ov, avatar, oldframe)
+{
+   var m = _global.mp;
+   var oldnext = ov.nextphase;
+   var olddeath = ov.death;
+   var oldchoose = ov.villainChooseAction;
+   m.shareDice(ov);
+   ov.villainChooseAction = function()
+   {
+      ov.villaindecisionA = "mp_wait";
    };
    ov.nextphase = function()
    {
@@ -1372,12 +2110,6 @@ _global.mp.hookFight = function(ov, avatar, oldframe)
          }
          return undefined;
       }
-      if(_global.mp.ko != null)
-      {
-         _root.arena.gladiators[_global.mp.ko].gotoAndPlay("Yield1");
-         _global.mp.koTimer = 60;
-         return undefined;
-      }
       _global.mp.endPhase(ov,oldnext);
    };
    ov.death = function(who, how)
@@ -1385,16 +2117,6 @@ _global.mp.hookFight = function(ov, avatar, oldframe)
       var m3 = _global.mp;
       if(m3.over || m3.fallen != null)
       {
-         return undefined;
-      }
-      if(who == _root.arena.gladiators.hero && m3.team[1 - m3.heroIdx].hitpoints > 0)
-      {
-         m3.ko = "hero";
-         return undefined;
-      }
-      if(who == _root.arena.gladiators.villain && m3.foes[1 - m3.foeIdx].hitpoints > 0)
-      {
-         m3.ko = "villain";
          return undefined;
       }
       if(m3.mode == "versus")
@@ -1423,38 +2145,8 @@ _global.mp.hookFight = function(ov, avatar, oldframe)
          return undefined;
       }
       var act;
-      if(m2.koTimer > 0)
-      {
-         m2.koTimer -= 1;
-         if(m2.koTimer == 0)
-         {
-            m2.finishKo(ov,oldnext);
-         }
-         return undefined;
-      }
       if(_global.battle_action == 1 && ov.decisionA == "mp_skip")
       {
-         ov.game_attacker.staminacost = 0;
-         ov.nextphase();
-         return undefined;
-      }
-      if(_global.battle_action == 1 && ov.decisionA == "mp_watch")
-      {
-         ov.demand_move = 1;
-         act = m2.take();
-         if(act == undefined)
-         {
-            return undefined;
-         }
-         ov.decisionA = act[1];
-         ov.game_attacker = _root.game.hero;
-         ov.game_defender = _root.game.villain;
-         m2.beginAction(ov,Number(act[2]),act[4],m2.flipped);
-      }
-      if(_global.battle_action == 1 && ov.decisionA == "mp_tag")
-      {
-         m2.bringIn("hero",1 - m2.heroIdx);
-         ov.game_attacker = _root.game.hero;
          ov.game_attacker.staminacost = 0;
          ov.nextphase();
          return undefined;
@@ -1487,14 +2179,7 @@ _global.mp.hookFight = function(ov, avatar, oldframe)
    };
    if(ov.decisionA != "mp_skip")
    {
-      if(m.watching())
-      {
-         ov.decisionA = "mp_watch";
-      }
-      else
-      {
-         m.give(ov,ov.decisionA);
-      }
+      m.give(ov,ov.decisionA);
    }
    return handler;
 };
@@ -1613,13 +2298,19 @@ _global.mp.start = function(p)
    m.early = false;
    m.fallen = null;
    m.mercy = false;
-   m.ko = null;
-   m.koTimer = 0;
    m.teamLine = "";
    var first = p[2] == "1";
    m.over = false;
    m.reported = false;
    m.needSkip = !first;
+   m.first = first;
+   m.busy = false;
+   m.open = false;
+   m.sentFor = -1;
+   m.aimed = undefined;
+   m.botTimer = 12;
+   m.endTimer = 0;
+   m.choose = undefined;
    m.attached = false;
    m.myTurn = false;
    m.waiting = false;
@@ -1632,8 +2323,8 @@ _global.mp.start = function(p)
    _global.battle_started = false;
    m.team = m.line(p,p[6],8);
    m.foes = m.line(p,p[7],8 + p[6].length);
-   m.heroIdx = 0;
-   m.foeIdx = 0;
+   m.squad = m.team.length > 1;
+   m.opening = 0;
    _root.game.hero = m.team[0];
    _root.game.villain = m.foes[0];
    m.on = true;
@@ -1713,6 +2404,45 @@ _global.mp.bank = function(n)
       so.flush();
    }
 };
+// The original only saves when you pay for it or win a tournament. Save on every
+// visit to town as well, so loading a gladiator picks up where they left off.
+_global.mp.autosave = function()
+{
+   var m = _global.mp;
+   _root.constructDNA();
+   var dna = _root.game.hero.charDNA;
+   if(_global.character_id + ":" + dna == m.lastSave)
+   {
+      return undefined;
+   }
+   m.lastSave = _global.character_id + ":" + dna;
+   var sheet = dna.split(",");
+   var so = SharedObject.getLocal("ss2_gladiators","/");
+   if(!(so.data.gladiators.length > 0))
+   {
+      return undefined;
+   }
+   var list = so.data.gladiators.split("\n");
+   var i = 0;
+   while(i < list.length)
+   {
+      var f = list[i].split(",");
+      if(Number(f[100]) == Number(_global.character_id) && f[0] == sheet[0])
+      {
+         var j = 0;
+         while(j < sheet.length && j < 99)
+         {
+            f[j] = sheet[j];
+            j++;
+         }
+         list[i] = f.join(",");
+         so.data.gladiators = list.join("\n");
+         so.flush();
+         return undefined;
+      }
+      i++;
+   }
+};
 // The gladiator died in a duel: take them out of the saved list for good.
 _global.mp.bury = function()
 {
@@ -1772,8 +2502,9 @@ _global.mp.force = function(result, how)
    var m = _global.mp;
    m.over = true;
    _global.deathsequence = how;
-   if(!m.attached)
+   if(!m.attached || m.squad)
    {
+      m.endTimer = 0;
       m.finished(result);
    }
    else if(result == "win")
@@ -1905,11 +2636,11 @@ _global.mp.receive = function(line)
          m.force(p[1],"yield");
       }
    }
-   else if(p[0] == "tag")
+   else if(p[0] == "aim")
    {
-      if(m.on && !m.over && !m.watching() && m.ov.turnphase == 1 && m.team[1 - m.heroIdx].hitpoints > 0)
+      if(m.on)
       {
-         m.ov.getphase("mp_tag");
+         m.aim(Number(p[1]));
       }
    }
    else if(p[0] == "claim")
@@ -1943,6 +2674,10 @@ _global.mp.status = function()
 _global.mp.debug = function()
 {
    var m = _global.mp;
+   if(m.squad)
+   {
+      return m.packAll() + "#side" + m.side + " me" + m.me + " turn" + m.turnSide + " acted" + m.acted + " busy" + m.busy + " open" + m.open + " sent" + m.sentFor + " phases" + m.phases + " queue" + m.queue.length + " over" + m.over + "#" + m.ov._currentframe + "#" + m.ov.decisionA + "#" + _root.arena._currentframe + "#crowd" + _global.crowd_interest + "#" + m.driftInfo;
+   }
    return m.pack() + "#" + _global.battle_action + "#" + m.ov._currentframe + "#" + m.ov.decisionA + "#" + m.ov.villaindecisionA + "#" + _root.arena._currentframe + "#" + m.driftInfo;
 };
 flash.external.ExternalInterface.addCallback("mpToGame",null,_global.mp.receive);

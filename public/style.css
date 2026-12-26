@@ -25,6 +25,7 @@ h2 { font-weight: bold; font-size: 1.15em; margin: .5em 0 .3em; }
 
 /* Parchment, like the game's shop screens. */
 .panel { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); width: 46cqw; max-height: 74%; overflow: auto; padding: 1.4cqw 1.8cqw; background: linear-gradient(155deg, #ffd9a0, #f2bb74 55%, #cf8a45); border: .55cqw solid #140b05; border-radius: 1.6cqw .5cqw 1.9cqw .6cqw / .6cqw 1.7cqw .5cqw 1.5cqw; box-shadow: .5cqw .7cqw 1cqw rgb(0 0 0 / .5); scrollbar-color: #7a4a1f transparent; }
+#challenge, #invite { z-index: 3; }
 .panel h2:first-child { margin-top: 0; }
 .side { left: auto; right: 1cqw; top: 1.2cqw; transform: none; width: 58cqw; max-height: none; height: calc(100% - 7.6cqw); }
 
@@ -75,7 +76,22 @@ button.danger { color: #fff; background: linear-gradient(#d23b2a, #9c1c1c 50%, #
 .bout p { margin: 0; }
 .bout .out { text-decoration: line-through; opacity: .65; }
 .bout .me { color: #9c1c1c; font-weight: bold; }
-#tag { position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); }
+#team { position: absolute; inset: auto 1% 5.5%; display: grid; grid-template-columns: 1fr 1fr 8cqw 1fr 1fr; gap: .7cqw; pointer-events: none; }
+#ui #team > * { display: block; margin: 0; padding: .45cqw .7cqw .6cqw; text-align: left; font: inherit; font-size: .8em; line-height: 1.25; color: #2b1606; background: linear-gradient(#f6d79c, #dba768); border: .25cqw solid #2b1606; border-radius: .6cqw; pointer-events: auto; }
+#ui #team > :nth-child(3) { grid-column: 4; }
+#ui #team > .enemy { cursor: pointer; background: linear-gradient(#efc39a, #cc8258); }
+#ui #team > .enemy:hover:enabled, #ui #team > .aimed { border-color: #b3161d; }
+#ui #team > .aimed { box-shadow: 0 0 0 .3cqw #b3161d; }
+#ui #team > .acting.ally { box-shadow: 0 0 0 .3cqw #ffcf3f; }
+#ui #team > .down { opacity: .55; cursor: default; }
+#team span { display: flex; justify-content: space-between; gap: .4em; }
+#team b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#team small { color: inherit; }
+#team i { position: relative; display: block; height: 1.75cqw; margin-top: .25cqw; font-style: normal; background: #3a2412; border-radius: .3cqw; overflow: hidden; }
+#team u { position: absolute; inset: 0 auto 0 0; background: #b3161d; transition: width .3s; }
+#team .energy u { background: #2c49b8; }
+#team .armour u { background: #6d6a63; }
+#team em { position: relative; display: block; font-style: normal; font-size: 1.35cqw; line-height: 1.75cqw; text-align: center; color: #fff; }
 
 #roomBar { position: absolute; inset: auto 0 0 0; min-height: 9.6%; padding: .5cqw 1.2cqw; display: flex; align-items: center; gap: .7cqw; pointer-events: auto; color: #ffe2ad; background: #140b05; border-top: .25cqw solid #c8962e; }
 #purse { margin-right: auto; }

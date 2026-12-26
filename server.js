@@ -65,6 +65,9 @@ const table = new Table({
 });
 const idle = c => c && !c.match && !c.room && !c.party && !c.tour && !c.trade;
 const free = c => idle(c) && c.dna;
+// Anyone who is online can be invited, whatever they are doing. They answer when they can.
+const online = (o, c) => o && o !== c && o.name;
+const CANT_NOW = 'Finish what you are doing and go to the town square first';
 // Sandbox needs no gladiator, so it can also be joined from the title screen.
 const freeFor = (c, kind) => (kind === 'sandbox' ? idle(c) && c.name && (c.dna || c.menu) : free(c));
 
@@ -75,7 +78,6 @@ function showRoom(room) {
 function enter(c, room) {
   c.room = room;
   room.people.push(c);
-  c.invites.clear();
   showRoom(room);
   if (room === casino) table.sit(c);
   lobby();
@@ -104,11 +106,9 @@ const sideOf = (m, c) => m.sides.findIndex(side => side.some(s => s.c === c));
 const toOthers = (m, c, msg) => { for (const s of people(m)) if (s.c !== c) push(s.c, msg); };
 
 function createMatch(mode, sides, extra = {}) {
-  // People go first, so nobody starts by watching their computer partner.
-  const m = { mode, sides: sides.map(side => [...side].sort((a, b) => a.bot - b.bot)), over: false, ...extra };
+  const m = { mode, sides, over: false, turn: 0, ...extra };
   for (const s of people(m)) {
     s.c.match = m;
-    s.c.invites.clear();
     s.c.challenged = null;
   }
   return m;
@@ -192,7 +192,6 @@ function startTrade(a, b) {
   const t = { people: [a, b], gold: [0, 0], slots: new Set(), ok: [false, false] };
   for (const c of t.people) {
     c.trade = t;
-    c.invites.clear();
     c.challenged = null;
   }
   showTrade(t);
@@ -253,7 +252,6 @@ function joinParty(p, c) {
   const seat = freeSeat(p);
   if (seat === undefined) return push(c, { t: 'full' });
   c.party = p;
-  c.invites.clear();
   c.challenged = null;
   p.people.push({ c, seat });
   showParty(p);
@@ -278,8 +276,8 @@ function go(c) {
   }
   const at = n => p.people.find(x => x.seat === n)?.c;
   const sides = (p.format === 2 ? [[0, 1], [2, 3]] : [[0], [2]]).map(side => side.map(at));
-  // A computer fighter is run by a player on the other side.
-  if (sides.some((side, i) => side.some(x => !x) && !sides[1 - i].some(x => x))) {
+  // Battles for gold are between players. Sandbox can be played alone.
+  if (p.kind === 'team' && sides.some((side, i) => side.some(x => !x) && !sides[1 - i].some(x => x))) {
     return push(c, { t: 'cant', reason: 'A 2v2 needs at least two players. The computer can fill the other places.' });
   }
   closeParty(p);
@@ -412,9 +410,12 @@ function cleanDna(v) {
 }
 
 const STATE = /^(left|right)(\|-?[\d.]+(,-?[\d.]+){40,60}){2}$/;
-const goodAct = l => {
-  const p = typeof l === 'string' && l.length < 2000 ? l.split(';') : [];
-  return p.length === 6 && p[0] === 'act' && /^[a-z_]{3,30}$/.test(p[1]) && /^\d{1,10}$/.test(p[2]) && /^[01][01]$/.test(p[3]) && STATE.test(p[4]) && /^[01]$/.test(p[5]);
+const SQUAD = /^(-?[\d.]+(,-?[\d.]+){40,60}(\||$)){4}$/; // all four fighters of a 2v2
+const goodAct = (l, squad) => {
+  const p = typeof l === 'string' && l.length < 4000 ? l.split(';') : [];
+  if (p[0] !== 'act' || !/^[a-z_]{3,30}$/.test(p[1]) || !/^\d{1,10}$/.test(p[2]) || !/^[01]$/.test(p[5])) return false;
+  if (!squad) return p.length === 6 && p[3] === '00' && STATE.test(p[4]);
+  return p.length === 8 && /^([01][23]|[23][01])$/.test(p[3]) && SQUAD.test(p[4]) && /^\d{1,6}$/.test(p[6]) && /^-?\d{1,4}$/.test(p[7]);
 };
 
 function handle(c, m) {
@@ -432,7 +433,6 @@ function handle(c, m) {
       if (c.menu) c.name = text(m.name, 20) || `Player ${c.pub}`;
       if (!c.menu || (c.party && c.party.kind !== 'sandbox')) {
         quitParty(c);
-        c.invites.clear();
       }
     }
     if (c.trade) {
@@ -445,7 +445,7 @@ function handle(c, m) {
     lobby();
   } else if (m.t === 'challenge') {
     const o = byPub(m.to);
-    if (MODES.includes(m.mode) && o !== c && free(o) && free(c)) {
+    if (MODES.includes(m.mode) && online(o, c) && free(c)) {
       c.challenged = { to: o.pub, mode: m.mode };
       push(o, { t: 'challenge', from: c.pub, name: c.name, level: c.level, mode: m.mode });
     }
@@ -457,7 +457,8 @@ function handle(c, m) {
     }
   } else if (m.t === 'accept') {
     const o = byPub(m.to);
-    if (!o || o.challenged?.to !== c.pub || !free(o) || !free(c)) return push(c, { t: 'gone' });
+    if (!o || o.challenged?.to !== c.pub || !free(o)) return push(c, { t: 'gone' });
+    if (!free(c)) return push(c, { t: 'cant', reason: CANT_NOW });
     const mode = o.challenged.mode;
     if (mode === 'trade') {
       startTrade(o, c);
@@ -503,15 +504,16 @@ function handle(c, m) {
     lobby();
   } else if (m.t === 'ask') {
     const o = byPub(m.to);
-    if (c.party && freeFor(o, c.party.kind)) {
+    if (c.party && online(o, c) && o.party !== c.party) {
       o.invites.add(c.pub);
       push(o, { t: 'invited', from: c.pub, name: c.name, kind: c.party.kind, event: c.party.name });
     }
   } else if (m.t === 'join') {
     const o = byPub(m.to);
     if (!c.invites.has(m.to)) return;
+    if (o?.party && !freeFor(c, o.party.kind)) return push(c, { t: 'cant', reason: CANT_NOW });
     c.invites.delete(m.to);
-    if (!o?.party || !freeFor(c, o.party.kind)) return push(c, { t: 'gone' });
+    if (!o?.party) return push(c, { t: 'gone' });
     joinParty(o.party, c);
     lobby();
   } else if (m.t === 'seat') {
@@ -563,13 +565,19 @@ function handle(c, m) {
     }
   } else if (m.t === 'invite') {
     const o = byPub(m.to);
-    if (c.room?.owner === c && free(o)) {
+    if (c.room?.owner === c && online(o, c) && o.room !== c.room) {
       o.invites.add(c.pub);
       push(o, { t: 'invited', from: c.pub, name: c.name, kind: 'house' });
     }
+  } else if (m.t === 'refuse') {
+    if (c.invites.delete(m.to)) {
+      const o = byPub(m.to);
+      if (o) push(o, { t: 'declined', name: c.name });
+    }
   } else if (m.t === 'visit') {
     const o = byPub(m.to);
-    if (!free(c) || !c.invites.has(m.to)) return;
+    if (!c.invites.has(m.to)) return;
+    if (!free(c)) return push(c, { t: 'cant', reason: CANT_NOW });
     c.invites.delete(m.to);
     if (!o || o.room?.owner !== o) push(c, { t: 'gone' });
     else if (o.room.people.length >= houseSpots.length) push(c, { t: 'full' });
@@ -584,7 +592,15 @@ function handle(c, m) {
   } else if (m.t === 'act') {
     const match = c.match;
     if (!match?.started || match.over || match.loser) return;
-    if (goodAct(m.line)) toOthers(match, c, { t: 'act', line: m.line });
+    const squad = match.sides[0].length > 1;
+    if (goodAct(m.line, squad)) {
+      if (!squad) return toOthers(match, c, { t: 'act', line: m.line });
+      // Teammates choose at the same time. The first choice to arrive for each turn
+      // counts, and everyone plays it, including whoever sent it.
+      if (Number(m.line.split(';')[6]) !== match.turn) return;
+      match.turn += 1;
+      for (const s of people(match)) push(s.c, { t: 'act', line: m.line });
+    }
     else {
       console.log('rejected a malformed action from', c.name);
       push(c, { t: 'peerleft', reason: 'The match went out of sync' });

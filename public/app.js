@@ -64,9 +64,12 @@ function fromGame(line) {
     send({ t: 'act', line });
   } else if (kind === 'turn' && match) {
     match.mine = a === 'you';
-    match.turn = match.mine ? 'Your turn. Choose an action.' : match.foes > 1 || match.allies ? 'Waiting for the others…' : `Waiting for ${match.name}…`;
+    match.turn = match.mine ? (match.allies ? 'Your turn. Choose an action, or click an enemy to aim at them.' : 'Your turn. Choose an action.') : match.foes > 1 || match.allies ? 'Waiting for the others…' : `Waiting for ${match.name}…`;
   } else if (kind === 'fallen' && match) send({ t: 'fallen', me: a === 'me' });
-  else if (kind === 'team' && match) match.team = match.result ? match.team : line.split(';').slice(1).map(Number);
+  else if (kind === 'team' && match) {
+    const [, aimed, actor, due, ...n] = line.split(';');
+    match.team = { aimed: Number(aimed), actor: Number(actor), due, stats: n.map(Number) };
+  }
   else if (kind === 'end' && match) {
     match.prize = Number(b) || 0;
     finish(a, true);
@@ -145,10 +148,11 @@ const on = {
     me = m.me;
     players = m.players;
     showCrowd();
-    if (challenger && !players.some(p => p.id === challenger.from && p.state === 'ready')) challenger = null;
+    if (challenger && !players.some(p => p.id === challenger.from)) challenger = null;
+    if (invite && !players.some(p => p.id === invite.from)) invite = null;
   },
-  challenge(m) { if (!match) challenger = m; },
-  declined(m) { note = `${m.name} declined your challenge.`; },
+  challenge(m) { challenger = m; tellLater(m.name, false); },
+  declined(m) { note = `${m.name} declined.`; },
   gone(m) {
     if (m.side === undefined) note = 'That player is no longer available.';
     else if (match) {
@@ -161,7 +165,6 @@ const on = {
   room(m) {
     if (match) return;
     room = m;
-    challenger = invite = null;
     shopping = false;
     if (justBought) roomMenu = 'decorate';
     justBought = false;
@@ -177,18 +180,17 @@ const on = {
     if (moved) showRoom();
   },
   pay(m) { toGame('pay;' + m.amount); poll(); },
-  invited(m) { if (!match && !room && !party && !bracket) invite = m; },
+  invited(m) { invite = m; tellLater(m.name, m.kind === 'sandbox'); },
   closed(m) { closeRoom(); note = `${m.name} left, so you are back in town.`; },
   party(m) {
     if (!party) {
-      challenger = invite = null;
       listOpen = false;
       if (atMenu) toGame('prepare');
     }
     party = m;
   },
   pick(m) {
-    party = challenger = null;
+    party = null;
     note = '';
     match = { mode: 'sandbox', picking: true, result: null, others: m.others, computers: m.computers };
     openSelect();
@@ -197,12 +199,13 @@ const on = {
   peerready(m) { const o = match?.others?.find(x => x.id === m.id); if (o) o.ready = m.ready; },
   badloadout() { note = 'The server rejected that loadout.'; leave(); },
   start(m) {
-    party = challenger = invite = null;
+    party = null;
     note = '';
     listOpen = false;
-    match = { name: m.foes[0].name, mode: m.mode, side: m.side, menu: atMenu, allies: m.team.length - 1, foes: m.foes.length, result: null, prize: 0, turn: 'The fight is starting…', names: [...m.team, ...m.foes].map(f => f.name) };
+    match = { name: m.foes[0].name, mode: m.mode, side: m.side, me: m.me, menu: atMenu, allies: m.team.length - 1, foes: m.foes.length, result: null, prize: 0, turn: 'The fight is starting…', names: [...m.team, ...m.foes].map(f => f.name) };
     lastDna = null;
     atMenu = false;
+    $('team').replaceChildren();
     const bots = list => list.map(f => (f.bot ? 1 : 0)).join('');
     toGame(['start', m.mode, m.first ? 1 : 0, m.arena, m.side, m.me, bots(m.team), bots(m.foes), ...[...m.team, ...m.foes].map(f => f.dna)].join(';'));
   },
@@ -227,7 +230,6 @@ const on = {
   champion(m) { crown = m; },
   trade(m) {
     if (!trade) {
-      challenger = invite = null;
       note = '';
       listOpen = false;
       $('giveGold').value = 0;
@@ -279,7 +281,21 @@ events.onopen = () => { online = true; draw(); };
 events.onerror = () => { online = false; draw(); };
 
 // ---- side panel --------------------------------------------------------
-$('accept').onclick = () => { send({ t: 'accept', to: challenger.from }); challenger = null; draw(); };
+// An invitation can come at any time. It waits until this player is able to answer.
+const canAnswer = sandbox => loaded && !match && !bracket && (!!lastDna || (sandbox && atMenu));
+function tellLater(name, sandbox) {
+  if (!canAnswer(sandbox)) note = `${name} sent you an invitation. You can answer when you are ${match || bracket ? 'done fighting' : 'in the town square'}.`;
+}
+// Accepting takes you out of whatever you are in: the casino, a home, a party or a trade.
+function dropEverything() {
+  if (trade) send({ t: 'tradequit' });
+  if (party) send({ t: 'quit' });
+  if (party && atMenu) toGame('menu');
+  if (room) send({ t: 'exit' });
+  if (room || shopping) closeRoom();
+  trade = party = null;
+}
+$('accept').onclick = () => { dropEverything(); send({ t: 'accept', to: challenger.from }); challenger = null; draw(); };
 $('decline').onclick = () => { send({ t: 'decline', to: challenger.from }); challenger = null; draw(); };
 $('leave').onclick = () => {
   // Giving up a duel leaves your fate to the other player, like losing it.
@@ -289,9 +305,48 @@ $('leave').onclick = () => {
     draw();
   } else leave();
 };
+// 2v2: a card for each fighter. An enemy's card can be clicked to aim at them.
+const BARS = ['health', 'energy', 'armour'];
+function drawTeam() {
+  const { aimed, actor, due, stats } = match.team;
+  const cards = $('team');
+  if (cards.children.length !== 4) {
+    cards.replaceChildren(...match.names.map((name, i) => {
+      const card = document.createElement(i < 2 ? 'div' : 'button');
+      card.className = i < 2 ? 'ally' : 'enemy';
+      const top = document.createElement('span');
+      const b = document.createElement('b');
+      b.textContent = name;
+      top.append(b, document.createElement('small'));
+      card.append(top, ...BARS.map(kind => {
+        const bar = document.createElement('i');
+        bar.className = kind;
+        bar.append(document.createElement('u'), document.createElement('em'));
+        return bar;
+      }));
+      if (i > 1) card.onclick = () => toGame('aim;' + i);
+      return card;
+    }));
+  }
+  [...cards.children].forEach((card, i) => {
+    const down = stats[i * 6] <= 0;
+    card.classList.toggle('down', down);
+    card.classList.toggle('aimed', i === aimed);
+    card.classList.toggle('acting', i === actor || (due[i] === '1' && actor < 0));
+    card.querySelector('b').textContent = match.names[i];
+    card.querySelector('small').textContent = down ? 'defeated' : i === aimed ? 'target' : i === actor ? 'acting' : i === match.me ? 'you' : '';
+    if (i > 1) card.disabled = down || !!match.result;
+    BARS.forEach((kind, k) => {
+      const [now, max] = [stats[i * 6 + k * 2], stats[i * 6 + k * 2 + 1]];
+      const bar = card.children[k + 1];
+      bar.firstChild.style.width = `${max > 0 ? Math.min(100, (now / max) * 100) : 0}%`;
+      bar.lastChild.textContent = `${now} / ${max}`;
+      bar.title = `${kind}: ${now} / ${max}`;
+    });
+  });
+}
 $('spare').onclick = () => send({ t: 'verdict', kill: false });
 $('kill').onclick = () => send({ t: 'verdict', kill: true });
-$('tag').onclick = () => toGame('tag');
 
 // ---- sandbox character select ------------------------------------------
 const C = window.Catalog;
@@ -773,7 +828,7 @@ function drawHome() {
       return li;
     }
     li.append(p.name + ' ');
-    if (p.state === 'ready') {
+    {
       const b = document.createElement('button');
       const sent = invited.has(p.id);
       b.textContent = sent ? 'Invited' : 'Invite';
@@ -784,23 +839,25 @@ function drawHome() {
         send({ t: 'invite', to: p.id });
         draw();
       };
-      li.append(b);
-    } else li.append(Object.assign(document.createElement('small'), { textContent: 'Busy right now' }));
+      li.append(b, whereabouts(p));
+    }
     return li;
   }));
   if (focus) document.querySelector(`[data-key="${focus}"]`)?.focus({ preventScroll: true });
 }
 const invited = new Set();
+const WHERE = { ready: 'in the town square', menu: 'at the main menu', busy: 'away from the town square', casino: 'in the casino', house: 'in a house', trading: 'trading', party: 'in a party', tournament: 'in a tournament', fighting: 'in a fight' };
+const whereabouts = p => Object.assign(document.createElement('small'), { textContent: ` ${WHERE[p.state]} ` });
 $('goTeam').onclick = () => send({ t: 'host', kind: 'team' });
 $('goCasino').onclick = () => visit('casino');
 $('goHome').onclick = () => visit('home');
-$('acceptInvite').onclick = () => { send({ t: invite.kind === 'house' ? 'visit' : 'join', to: invite.from }); invite = null; draw(); };
-$('declineInvite').onclick = () => { invite = null; draw(); };
+$('acceptInvite').onclick = () => { dropEverything(); send({ t: invite.kind === 'house' ? 'visit' : 'join', to: invite.from }); invite = null; draw(); };
+$('declineInvite').onclick = () => { send({ t: 'refuse', to: invite.from }); invite = null; draw(); };
 
 // ---- parties and tournaments --------------------------------------------
 const KINDS = {
   sandbox: { title: () => 'Sandbox', text: 'Everyone picks a fighter, a level and gear. The computer takes the empty places. Nobody dies and no gold is at stake.', invite: () => 'invites you to a sandbox fight. You pick a ready-made fighter, so your own gladiator is safe.' },
-  team: { title: () => '2v2 battle', text: 'Two teams fight with their own gladiators, one from each team at a time. Tag your partner in, or they step in when you fall. The winners earn gold and nobody dies. The computer takes the empty places.', invite: () => 'invites you to a 2v2 battle. The winners earn gold and nobody dies.' },
+  team: { title: () => '2v2 battle', text: 'Two teams fight with their own gladiators, all four in the arena together. On your team’s turn you both choose at the same time. The winners earn gold and nobody dies. The computer takes the empty places.', invite: () => 'invites you to a 2v2 battle. The winners earn gold and nobody dies.' },
   tournament: { title: p => p.name, text: 'Eight gladiators, three rounds. Lose once and you are out, but nobody dies. Computer gladiators and the champion take the empty places. Win it all for the emperor’s prize.', invite: m => `invites you to compete in the ${m.event}. Losing knocks you out, but nobody dies.` },
 };
 $('menuSandbox').onclick = () => send({ t: 'host', kind: 'sandbox' });
@@ -866,7 +923,7 @@ function drawParty() {
       return li;
     }
     li.append(p.name);
-    if (p.state === 'ready' || (p.state === 'menu' && party.kind === 'sandbox')) {
+    {
       const sent = invited.has(p.id);
       const b = Object.assign(document.createElement('button'), { textContent: sent ? 'Invited' : 'Invite', disabled: sent });
       b.onclick = () => {
@@ -875,8 +932,8 @@ function drawParty() {
         send({ t: 'ask', to: p.id });
         draw();
       };
-      li.append(b);
-    } else li.append(Object.assign(document.createElement('small'), { textContent: p.state === 'menu' ? 'Needs a gladiator in town' : 'Busy right now' }));
+      li.append(whereabouts(p), b);
+    }
     return li;
   }));
   $('partyGo').disabled = !host;
@@ -1018,13 +1075,17 @@ function draw() {
   $('goTeam').hidden = $('goCasino').hidden = $('goHome').hidden = !!one;
   $('lobbyTitle').textContent = one ? 'Challenge' : 'Players';
 
-  const popup = !busy && !inside;
-  $('challenge').hidden = !popup || !challenger;
+  // The challenger has to be free too, or there is nobody to fight yet.
+  const asked = !!challenger && canAnswer(false) && players.some(p => p.id === challenger.from && p.state === 'ready');
+  const called = !asked && !!invite && canAnswer(invite.kind === 'sandbox');
+  const leaving = trade ? 'Accepting calls off this trade.' : party ? 'Accepting leaves this party.' : room?.kind === 'casino' ? 'Accepting leaves the casino, and any bet on the table is lost.' : room ? 'Accepting leaves this home.' : '';
+  $('challengeLeave').textContent = $('inviteLeave').textContent = leaving;
+  $('challenge').hidden = !asked;
   if (challenger) $('challengeText').textContent = `${challenger.name} (level ${challenger.level}) ${MODES[challenger.mode].invite}`;
-  $('invite').hidden = !popup || !invite || !!challenger;
+  $('invite').hidden = !called;
   if (invite) $('inviteText').textContent = `${invite.name} ${invite.kind === 'house' ? 'invites you to their home.' : KINDS[invite.kind].invite(invite)}`;
   $('acceptInvite').textContent = invite?.kind === 'house' ? 'Visit' : 'Join';
-  if (popup && (challenger || invite)) $('lobby').hidden = true;
+  if (asked || called) $('lobby').hidden = true;
 
   $('casino').hidden = !inCasino;
   $('felt').hidden = !(inCasino && tableView);
@@ -1066,22 +1127,8 @@ function draw() {
     $('stay').hidden = !asking;
     $('prize').hidden = !match.prize;
     $('prize').textContent = `You earned ${coins(match.prize || 0)}.`;
-    const t = match.team;
-    $('team').hidden = !t || asking;
-    $('tag').textContent = `Tag in ${t ? match.names[1 - t[0]] : ''} (uses your turn)`;
-    if (t) {
-      $('team').replaceChildren(...match.names.map((name, i) => {
-        const li = document.createElement('li');
-        const active = i < 2 ? t[0] === i : t[1] === i - 2;
-        const hp = t[2 + i * 2];
-        li.textContent = name;
-        const s = document.createElement('small');
-        s.textContent = `${i < 2 ? 'ally' : 'enemy'}, ${hp > 0 ? `${hp} / ${t[3 + i * 2]}` : 'defeated'}${active && hp > 0 ? ', fighting' : ''}`;
-        li.append(s);
-        return li;
-      }));
-    }
-    $('tag').hidden = !(t && match.mine && !match.result && t[2 + 2 * (1 - t[0])] > 0);
+    $('team').hidden = !match.team || asking;
+    if (match.team) drawTeam();
     $('leave').textContent = !match.result ? 'Forfeit' : bracket ? 'Continue' : match.menu || match.fate === 'killed' ? 'Main menu' : 'Return to town';
   }
   $('players').replaceChildren(...(one ? [one] : others.length ? others : [null]).map(p => {
@@ -1092,15 +1139,15 @@ function draw() {
     }
     li.textContent = p.name;
     const info = document.createElement('small');
-    info.textContent = `Level ${p.level}, ${p.state === 'ready' ? 'in the town square' : ({ busy: 'away from the town square', casino: 'in the casino', house: 'in a house', trading: 'trading' })[p.state] || 'in a match'}`;
+    info.textContent = (p.level ? `Level ${p.level}, ` : '') + WHERE[p.state];
     li.append(info);
-    if (p.state === 'ready' && ready) {
+    if (ready) {
       for (const mode in MODES) {
         const b = document.createElement('button');
         b.textContent = MODES[mode].button;
         b.dataset.mode = mode;
         b.onclick = () => {
-          note = `Waiting for ${p.name} to answer…`;
+          note = p.state === 'ready' ? `Waiting for ${p.name} to answer…` : `${p.name} is ${WHERE[p.state]} and can answer after that.`;
           listOpen = false;
           send({ t: 'challenge', to: p.id, mode });
           draw();

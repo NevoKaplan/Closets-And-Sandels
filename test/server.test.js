@@ -11,6 +11,7 @@ const BASE = `http://localhost:${PORT}`;
 const DNA = n => `${n},` + Array(27).fill(1).join(',') + ',Some, foe'.replace(', ', ' ') + ',' + Array(21).fill(1).join(',');
 const STATE = 'right|' + [1, 2].map(() => Array(47).fill(5).join(',')).join('|');
 const ACT = `act;normal_attack;123;00;${STATE};0`;
+const SQUAD = (who, turn) => `act;walkright;123;${who};${[1, 2, 3, 4].map(() => Array(47).fill(5).join(',')).join('|')};0;${turn};1`;
 let proc;
 const open = [];
 
@@ -194,8 +195,15 @@ test('co-op gives both players the same two enemies and the same result', async 
   const [x, y, sx, sy] = await pair('A9', 'B9', 'coop');
   assert.deepStrictEqual(sx.foes, sy.foes);
   assert.ok(sx.foes.length === 2 && sx.foes.every(f => f.bot) && sx.side === sy.side && sx.me !== sy.me);
-  await x.send({ t: 'act', line: ACT.replace(';00;', ';01;') });
-  await y.wait('act');
+  // Teammates may choose at the same moment: one choice per turn, the same for everyone.
+  await x.send({ t: 'act', line: SQUAD('02', 0) });
+  await y.send({ t: 'act', line: SQUAD('13', 0) });
+  await y.send({ t: 'act', line: SQUAD('13', 1) });
+  for (const c of [x, y]) {
+    assert.strictEqual((await c.wait('act')).line, SQUAD('02', 0));
+    assert.strictEqual((await c.wait('act')).line, SQUAD('13', 1));
+    assert.ok(!c.msgs.some(m => m.t === 'act'));
+  }
   await x.send({ t: 'end', result: 'win' });
   assert.strictEqual((await y.wait('peerend')).result, 'win');
 });
@@ -399,4 +407,33 @@ test('trade: swaps the chosen slots and gold only when both agree to the same de
   assert.deepStrictEqual([a.gold, pick(a, 9), pick(a, 13), pick(a, 33)], [-200, '0', '5', '0']);
   assert.deepStrictEqual([b.gold, pick(b, 9), pick(b, 13), pick(b, 33)], [200, '8', '20', '4']);
   assert.ok((await x.wait('tradeend')).done);
+});
+
+test('invitations reach busy players, who answer once they are free', async () => {
+  const [x, y, z] = [await new Client().connect(), await new Client().connect(), await new Client().connect()];
+  await x.send({ t: 'status', dna: DNA('A30') });
+  await y.send({ t: 'status', dna: DNA('B30') });
+  await z.send({ t: 'status', dna: DNA('C30') });
+  const l = await x.wait('lobby', m => ['B30', 'C30'].every(n => m.players.some(p => p.name === n)));
+  const id = n => l.players.find(p => p.name === n).id;
+  await y.send({ t: 'casino' });
+  await z.send({ t: 'status', dna: '' }); // in a shop, say
+  await quiet(80);
+  await x.send({ t: 'challenge', to: id('B30'), mode: 'versus' });
+  await y.wait('challenge');
+  await y.send({ t: 'accept', to: id('A30') });
+  assert.match((await y.wait('cant')).reason, /town square/);
+  await y.send({ t: 'exit' });
+  await x.send({ t: 'host', kind: 'team' });
+  await x.send({ t: 'ask', to: id('B30') });
+  await x.send({ t: 'ask', to: id('C30') });
+  await z.wait('invited');
+  await z.send({ t: 'join', to: id('A30') });
+  await z.wait('cant');
+  await z.send({ t: 'status', dna: DNA('C30') });
+  await z.send({ t: 'join', to: id('A30') });
+  assert.strictEqual((await z.wait('party')).people.length, 2);
+  await y.wait('invited');
+  await y.send({ t: 'refuse', to: id('A30') });
+  assert.strictEqual((await x.wait('declined')).name, 'B30');
 });

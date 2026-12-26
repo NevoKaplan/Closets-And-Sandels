@@ -38,6 +38,7 @@
 
     <section id="invite" class="panel" hidden>
       <p id="inviteText"></p>
+      <p><small id="inviteLeave"></small></p>
       <button id="acceptInvite">Visit</button>
       <button id="declineInvite" class="plain">Not now</button>
     </section>
@@ -74,6 +75,7 @@
 
     <section id="challenge" class="panel" hidden>
       <p id="challengeText"></p>
+      <p><small id="challengeLeave"></small></p>
       <button id="accept">Accept</button>
       <button id="decline" class="plain">Decline</button>
     </section>
@@ -81,13 +83,12 @@
     <section id="match" hidden>
       <p id="turn" role="status"></p>
       <p id="prize" hidden></p>
-      <ul id="team" hidden></ul>
       <button id="spare">Spare</button>
       <button id="kill" class="danger">Kill</button>
       <button id="leave">Return to town</button>
       <button id="stay" class="plain">Keep fighting</button>
     </section>
-    <button id="tag" hidden></button>
+    <div id="team" hidden></div>
 
     <section id="select" class="panel side" hidden>
       <p id="theirPick" role="status"></p>

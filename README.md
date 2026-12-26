@@ -14,12 +14,17 @@ One PC runs the server. Everyone else on the network opens a link in a browser.
    - **Co-op 2v2**: you two against two computer gladiators near your levels.
    - **Trade or give**: swap weapons or armour slot by slot, give gold, or both.
 5. **Players > 2v2 battle**: two teams of two with your own gladiators. Needs at least two
-   players; the computer fills the other places. One fighter per side is in the arena at a
-   time. Tagging your partner in uses your turn, and they step in if you fall. If a player
-   leaves, the computer plays on for them.
+   players; the computer fills the other places. All four gladiators are in the arena at once.
+   On your team's turn, you and your partner choose at the same time, each act once, and then
+   it is the other team's turn. Click an enemy, or their card, to aim at them. A gladiator who
+   falls is out, and the last team standing wins. If a player leaves, the computer plays on
+   for them. Co-op and sandbox 2v2 work the same way.
 6. **Arena > Tournament with friends**: eight gladiators, three rounds. Players and computers
    compete together. The winner gets the normal tournament prize. The host needs the level for
    their next tournament; guests can be any level.
+
+You can invite anyone who is online, even if they are busy. The invitation waits until they can
+answer it. Accepting from the casino, a home, a party or a trade leaves it.
 
 **Sandbox** is on the title screen and needs no gladiator. Fight the computer, or invite friends
 to a 1v1 or 2v2. Everyone picks a class, a level (5 to 50) and gear. No gold.
@@ -41,10 +46,14 @@ Click the buildings in the town street, or use the **Players** menu.
   pays 3 to 2 and the dealer stands on 17. A pair can be split once; split aces get one card each.
   Going all in is announced to the table. Leaving during a hand
   loses the bet; leaving before the deal returns it.
-- **Homes**: buy a hut, cottage, villa or palace, decorate it, and invite players who are in the
-  town square. Visitors go back to town when the owner leaves.
+- **Homes**: buy a hut, cottage, villa or palace, decorate it, and invite anyone who is online.
+  Visitors go back to town when the owner leaves.
 
 ## Saves
+
+Your gladiator is saved automatically whenever they are in the town square or at the arena front
+desk, so loading them takes you back to town. A gladiator who has not won the opening fight yet
+starts at the prologue.
 
 Saved gladiators live in the browser they were made in, separately for each address
 (`localhost` and the LAN address do not share saves, and neither do different ports). Homes are
@@ -56,8 +65,9 @@ kept the same way, one per gladiator. Rebuilding or updating the game does not t
 - Each player's own game treats them as the hero. The opponent's choices replace the AI's.
 - Every action is sent with a dice seed and the full state of both fighters, mirrored
   left to right, so both games play the same result and small differences cannot build up.
-- Each fighter is played by a person or the computer. A computer fighter's choices are made by a
-  player's game on the other side, and every other game replays them.
+- In a 2v2, teammates choose at the same time. The server takes the first choice to arrive for
+  each turn and every game plays it, so they all agree on the order.
+- The computer's choices are made by one player's game, and the others replay them.
 - The synagogue is drawn over the original art while the game runs.
 - `public/catalog.js` lists the sandbox gear and `foes.js` creates computer gladiators.
 - `tournaments.js` has the original tournaments and their champions.
