@@ -896,6 +896,12 @@ _global.mp.showMenu = function()
    m.opening = 0;
    m.ov.getphase = m.gate;
    m.open = true;
+   if(m.ov._currentframe < 4)
+   {
+      // The stop() that ended the last action can land on the menu's first frame, before
+      // its buttons exist. Carry on to them.
+      m.ov.play();
+   }
    m.ov._visible = true;
    m.tell("turn;you");
 };
