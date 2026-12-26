@@ -40,7 +40,7 @@ now a synagogue; saving and potions work the same.
 
 ## Casino and homes
 
-Click the buildings in the town street, or use the **Players** menu.
+Click the **Casino** and **Homes** buildings in the town street.
 
 - **Casino**: one blackjack table for up to six players, using your gladiator's gold. Blackjack
   pays 3 to 2 and the dealer stands on 17. A pair can be split once; split aces get one card each.

@@ -849,8 +849,6 @@ const invited = new Set();
 const WHERE = { ready: 'in the town square', menu: 'at the main menu', busy: 'away from the town square', casino: 'in the casino', house: 'in a house', trading: 'trading', party: 'in a party', tournament: 'in a tournament', fighting: 'in a fight' };
 const whereabouts = p => Object.assign(document.createElement('small'), { textContent: ` ${WHERE[p.state]} ` });
 $('goTeam').onclick = () => send({ t: 'host', kind: 'team' });
-$('goCasino').onclick = () => visit('casino');
-$('goHome').onclick = () => visit('home');
 $('acceptInvite').onclick = () => { dropEverything(); send({ t: invite.kind === 'house' ? 'visit' : 'join', to: invite.from }); invite = null; draw(); };
 $('declineInvite').onclick = () => { send({ t: 'refuse', to: invite.from }); invite = null; draw(); };
 
@@ -1072,7 +1070,7 @@ function draw() {
   $('forfeit').hidden = !match || !!match.picking || !!match.result || !!match.mercy;
   $('lobby').hidden = !listOpen;
   const one = others.find(p => p.id === chosen);
-  $('goTeam').hidden = $('goCasino').hidden = $('goHome').hidden = !!one;
+  $('goTeam').hidden = !!one;
   $('lobbyTitle').textContent = one ? 'Challenge' : 'Players';
 
   // The challenger has to be free too, or there is nobody to fight yet.
